@@ -104,7 +104,7 @@ class GoogleSheetsDB:
 
     # ── Conexión ─────────────────────────────────────────────────────────────
 
-   def _connect(self) -> bool:
+    def _connect(self) -> bool:
         """Establece la conexión con Google Sheets. Retorna True si exitoso."""
         try:
             # 1. Intentamos usar primero la variable segura de Render si existe
