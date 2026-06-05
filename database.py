@@ -1,0 +1,594 @@
+"""
+database.py - Módulo de conexión y operaciones CRUD con Google Sheets via gspread
+Finanzas en Pareja: Jose & Jeanny
+"""
+
+import os
+import logging
+import json
+from datetime import datetime
+from typing import Optional
+
+import pandas as pd
+import gspread
+from google.oauth2.service_account import Credentials
+from dotenv import load_dotenv
+load_dotenv() # Esta es la llave que abre el archivo .env
+# ─── Configuración de logging ───────────────────────────────────────────────
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S"
+)
+logger = logging.getLogger(__name__)
+
+# ─── Constantes ─────────────────────────────────────────────────────────────
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+]
+
+SHEET_NAMES = {
+    "transacciones":  "Transacciones",
+    "cuentas":        "Cuentas_y_Tarjetas",
+    "presupuesto":    "Presupuesto_Mensual",
+}
+
+# ID del documento de Google Sheets (se configura en .env o variable de entorno)
+SPREADSHEET_ID = os.environ.get("SPREADSHEET_ID", "TU_SPREADSHEET_ID_AQUI")
+
+# 1. Intentamos buscar la variable de entorno de producción (Render)
+creds_json_string = os.environ.get("GOOGLE_CREDENTIALS_JSON")
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                   AUTENTICACIÓN INTELIGENTE Y SEGURA                      ║
+# ╚═══════════════════════════════════════════════════════════════════════════╗
+
+
+
+if creds_json_string:
+    try:
+        # EN ENTORNO DE PRODUCCIÓN (RENDER)
+        # Convertimos el texto plano del JSON de nuevo a un diccionario de Python
+        creds_dict = json.loads(creds_json_string)
+        credentials = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
+        gc = gspread.authorize(credentials)
+        logger.info("Conexión exitosa a Google Sheets usando variables de entorno (Producción).")
+    except Exception as e:
+        logger.critical(f"Error al parsear las credenciales JSON en producción: {e}")
+        raise e
+else:
+    # EN ENTORNO LOCAL (TU COMPUTADORA)
+    # Aquí puedes seguir usando tu archivo local sin problemas.
+    # Asegúrate de mapear la ruta correcta a tu archivo real.
+    ruta_json_local = "credentials/service_account.json" 
+    
+    if os.path.exists(ruta_json_local):
+        credentials = Credentials.from_service_account_file(ruta_json_local, scopes=SCOPES)
+        gc = gspread.authorize(credentials)
+        logger.info("Conexión exitosa a Google Sheets usando archivo JSON local (Desarrollo).")
+    else:
+        logger.error("No se encontró el archivo de credenciales local ni la variable de entorno.")
+        gc = None
+
+# ─── Columnas esperadas por hoja ─────────────────────────────────────────────
+COLS_TRANSACCIONES = [
+    "ID_Tx", "Fecha", "Responsable", "Tipo",
+    "Categoria", "Subcategoria", "Cuenta_Origen", "Detalle", "Monto"
+]
+
+COLS_CUENTAS = [
+    "Nombre_Cuenta", "Tipo_Cuenta", "Balance_Inicial"
+]
+
+COLS_PRESUPUESTO = [
+    "Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"
+]
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                         CLASE PRINCIPAL                                   ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+class GoogleSheetsDB:
+    """
+    Clase que encapsula toda la lógica de acceso a Google Sheets.
+    Usa un patrón de conexión perezosa (lazy connection) con reconexión automática.
+    """
+
+    def __init__(self, credentials_path: str = "credentials/service_account.json"):
+        self.credentials_path = credentials_path
+        self._client: Optional[gspread.Client] = None
+        self._spreadsheet: Optional[gspread.Spreadsheet] = None
+        logger.info("GoogleSheetsDB inicializado (conexión pendiente).")
+
+    # ── Conexión ─────────────────────────────────────────────────────────────
+
+    def _connect(self) -> bool:
+        """Establece la conexión con Google Sheets. Retorna True si exitoso."""
+        try:
+            creds = Credentials.from_service_account_file(
+                self.credentials_path, scopes=SCOPES
+            )
+            self._client = gspread.authorize(creds)
+            self._spreadsheet = self._client.open_by_key(SPREADSHEET_ID)
+            logger.info(f"Conectado a Google Sheets: '{self._spreadsheet.title}'")
+            return True
+        except FileNotFoundError:
+            logger.error(f"Archivo de credenciales no encontrado: {self.credentials_path}")
+            return False
+        except gspread.exceptions.SpreadsheetNotFound:
+            logger.error(f"Spreadsheet con ID '{SPREADSHEET_ID}' no encontrado.")
+            return False
+        except Exception as e:
+            logger.error(f"Error inesperado al conectar con Google Sheets: {e}")
+            return False
+
+    def _get_worksheet(self, sheet_key: str) -> Optional[gspread.Worksheet]:
+        """Obtiene una hoja de cálculo, reconectando si es necesario."""
+        if not self._client or not self._spreadsheet:
+            if not self._connect():
+                return None
+        try:
+            return self._spreadsheet.worksheet(SHEET_NAMES[sheet_key])
+        except gspread.exceptions.WorksheetNotFound:
+            logger.error(f"Hoja '{SHEET_NAMES[sheet_key]}' no encontrada. Creando...")
+            return self._create_worksheet(sheet_key)
+        except Exception as e:
+            logger.error(f"Error al obtener hoja '{sheet_key}': {e}")
+            # Intentar reconectar una vez
+            if self._connect():
+                try:
+                    return self._spreadsheet.worksheet(SHEET_NAMES[sheet_key])
+                except Exception:
+                    return None
+            return None
+
+    def _create_worksheet(self, sheet_key: str) -> Optional[gspread.Worksheet]:
+        """Crea una hoja con los encabezados correctos si no existe."""
+        cols_map = {
+            "transacciones": COLS_TRANSACCIONES,
+            "cuentas":       COLS_CUENTAS,
+            "presupuesto":   COLS_PRESUPUESTO,
+        }
+        try:
+            ws = self._spreadsheet.add_worksheet(
+                title=SHEET_NAMES[sheet_key], rows=1000, cols=len(cols_map[sheet_key])
+            )
+            ws.append_row(cols_map[sheet_key])
+            logger.info(f"Hoja '{SHEET_NAMES[sheet_key]}' creada con encabezados.")
+            return ws
+        except Exception as e:
+            logger.error(f"Error al crear hoja '{sheet_key}': {e}")
+            return None
+
+    # ── Inicialización del Spreadsheet ───────────────────────────────────────
+
+    def initialize_sheets(self) -> bool:
+        """
+        Verifica y crea las hojas necesarias con sus encabezados si no existen.
+        Llamar una vez al iniciar la app.
+        """
+        if not self._connect():
+            return False
+        for key in SHEET_NAMES:
+            self._get_worksheet(key)
+        logger.info("Hojas verificadas/inicializadas correctamente.")
+        return True
+
+    # ══════════════════════════════════════════════════════════════════════════
+    #  TRANSACCIONES — CRUD
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def get_transacciones(self, limit: int = 500) -> pd.DataFrame:
+        """Lee todas las transacciones desde Google Sheets (Operación única)."""
+        ws = self._get_worksheet("transacciones")
+        if ws is None:
+            return _empty_df(COLS_TRANSACCIONES)
+        try:
+            data = ws.get_all_records(expected_headers=COLS_TRANSACCIONES)
+            if not data:
+                return _empty_df(COLS_TRANSACCIONES)
+            df = pd.DataFrame(data)
+            df = _sanitize_transacciones(df)
+            df = df.sort_values("Fecha", ascending=False)
+            return df.head(limit)
+        except Exception as e:
+            logger.error(f"Error al leer transacciones: {e}")
+            return _empty_df(COLS_TRANSACCIONES)
+
+    def insertar_transaccion(self, datos: dict) -> bool:
+        """
+        Inserta una nueva transacción. Genera ID_Tx automáticamente.
+        datos: dict con claves de COLS_TRANSACCIONES (excepto ID_Tx).
+        """
+        ws = self._get_worksheet("transacciones")
+        if ws is None:
+            return False
+        try:
+            id_tx = _generar_id_tx()
+            monto = float(str(datos.get("Monto", 0)).replace(",", "."))
+            fila = [
+                id_tx,
+                datos.get("Fecha", datetime.now().strftime("%Y-%m-%d")),
+                datos.get("Responsable", ""),
+                datos.get("Tipo", ""),
+                datos.get("Categoria", ""),
+                datos.get("Subcategoria", ""),
+                datos.get("Cuenta_Origen", ""),
+                datos.get("Detalle", ""),
+                monto,
+            ]
+            ws.append_row(fila, value_input_option="USER_ENTERED")
+            logger.info(f"Transacción {id_tx} insertada exitosamente.")
+            return True
+        except Exception as e:
+            logger.error(f"Error al insertar transacción: {e}")
+            return False
+
+    def actualizar_transaccion(self, id_tx: str, datos: dict) -> bool:
+        """
+        Actualiza una transacción existente buscando por ID_Tx.
+        """
+        ws = self._get_worksheet("transacciones")
+        if ws is None:
+            return False
+        try:
+            cell = ws.find(id_tx, in_column=1)
+            if not cell:
+                logger.warning(f"ID_Tx '{id_tx}' no encontrado para actualizar.")
+                return False
+
+            row = cell.row
+            monto = float(str(datos.get("Monto", 0)).replace(",", "."))
+            nuevos_valores = [
+                id_tx,
+                datos.get("Fecha", ""),
+                datos.get("Responsable", ""),
+                datos.get("Tipo", ""),
+                datos.get("Categoria", ""),
+                datos.get("Subcategoria", ""),
+                datos.get("Cuenta_Origen", ""),
+                datos.get("Detalle", ""),
+                monto,
+            ]
+            ws.update(f"A{row}:I{row}", [nuevos_valores], value_input_option="USER_ENTERED")
+            logger.info(f"Transacción {id_tx} actualizada en fila {row}.")
+            return True
+        except Exception as e:
+            logger.error(f"Error al actualizar transacción '{id_tx}': {e}")
+            return False
+
+    def eliminar_transaccion(self, id_tx: str) -> bool:
+        """
+        Elimina una transacción buscando por ID_Tx.
+        """
+        ws = self._get_worksheet("transacciones")
+        if ws is None:
+            return False
+        try:
+            cell = ws.find(id_tx, in_column=1)
+            if not cell:
+                logger.warning(f"ID_Tx '{id_tx}' no encontrado para eliminar.")
+                return False
+            ws.delete_rows(cell.row)
+            logger.info(f"Transacción {id_tx} eliminada (fila {cell.row}).")
+            return True
+        except Exception as e:
+            logger.error(f"Error al eliminar transacción '{id_tx}': {e}")
+            return False
+
+    # ══════════════════════════════════════════════════════════════════════════
+    #  CUENTAS Y TARJETAS
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def get_cuentas(self) -> pd.DataFrame:
+        """Lee todas las cuentas y tarjetas."""
+        ws = self._get_worksheet("cuentas")
+        if ws is None:
+            return _empty_df(COLS_CUENTAS)
+        try:
+            data = ws.get_all_records(expected_headers=COLS_CUENTAS)
+            if not data:
+                return _empty_df(COLS_CUENTAS)
+            df = pd.DataFrame(data)
+            df["Balance_Inicial"] = pd.to_numeric(df["Balance_Inicial"], errors="coerce").fillna(0)
+            logger.info(f"Leídas {len(df)} cuentas.")
+            return df
+        except Exception as e:
+            logger.error(f"Error al leer cuentas: {e}")
+            return _empty_df(COLS_CUENTAS)
+
+    def insertar_cuenta(self, datos: dict) -> bool:
+        """Inserta una nueva cuenta o tarjeta."""
+        ws = self._get_worksheet("cuentas")
+        if ws is None:
+            return False
+        try:
+            fila = [
+                datos.get("Nombre_Cuenta", ""),
+                datos.get("Tipo_Cuenta", ""),
+                float(str(datos.get("Balance_Inicial", 0)).replace(",", ".")),
+            ]
+            ws.append_row(fila, value_input_option="USER_ENTERED")
+            logger.info(f"Cuenta '{datos.get('Nombre_Cuenta')}' insertada.")
+            return True
+        except Exception as e:
+            logger.error(f"Error al insertar cuenta: {e}")
+            return False
+
+    # ══════════════════════════════════════════════════════════════════════════
+    #  PRESUPUESTO MENSUAL
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def get_presupuesto(self, mes_anio: str = None) -> pd.DataFrame:
+        """
+        Lee el presupuesto mensual. Si mes_anio está especificado (ej. '06-2026'),
+        filtra por ese mes.
+        """
+        ws = self._get_worksheet("presupuesto")
+        if ws is None:
+            return _empty_df(COLS_PRESUPUESTO)
+        try:
+            # Quitamos 'expected_headers=COLS_PRESUPUESTO' para evitar el bloqueo si falta la columna
+            data = ws.get_all_records()
+            if not data:
+                return _empty_df(COLS_PRESUPUESTO)
+            
+            df = pd.DataFrame(data)
+            
+            # Asegurarnos de que la columna Porcentaje_Tope exista en el DataFrame aunque no esté en el Excel
+            if "Porcentaje_Tope" not in df.columns:
+                df["Porcentaje_Tope"] = 0.0
+
+            df["Presupuesto_Asignado"] = pd.to_numeric(
+                df["Presupuesto_Asignado"], errors="coerce"
+            ).fillna(0)
+            
+            df["Porcentaje_Tope"] = pd.to_numeric(
+                df["Porcentaje_Tope"], errors="coerce"
+            ).fillna(0)
+
+            if mes_anio:
+                df = df[df["Mes_Anio"] == mes_anio]
+            logger.info(f"Leídas {len(df)} filas de presupuesto.")
+            return df
+        except Exception as e:
+            logger.error(f"Error al leer presupuesto: {e}")
+            return _empty_df(COLS_PRESUPUESTO)
+
+    def insertar_presupuesto(self, datos: dict) -> bool:
+        """Inserta o actualiza una línea de presupuesto mensual."""
+        ws = self._get_worksheet("presupuesto")
+        if ws is None:
+            return False
+        try:
+            fila = [
+                datos.get("Mes_Anio", ""),
+                datos.get("Categoria", ""),
+                float(str(datos.get("Presupuesto_Asignado", 0)).replace(",", ".")),
+            ]
+            ws.append_row(fila, value_input_option="USER_ENTERED")
+            logger.info(f"Presupuesto insertado para {datos.get('Mes_Anio')} - {datos.get('Categoria')}.")
+            return True
+        except Exception as e:
+            logger.error(f"Error al insertar presupuesto: {e}")
+            return False
+
+    # ══════════════════════════════════════════════════════════════════════════
+    #  LÓGICA FINANCIERA CALCULADA
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def calcular_balances(self, fecha_fin: str = None) -> dict:
+        """
+        Calcula el estado financiero consolidado:
+        - Saldo disponible por cuenta (balance inicial +/- movimientos)
+        - Deuda total de tarjetas de crédito
+        - Total en ahorros / inversiones
+        - Progreso vs presupuesto mensual
+        """
+        df_tx = self.get_transacciones()
+        try:
+            df_tx   = self.get_transacciones()
+            df_ctas = self.get_cuentas()
+            mes_actual = datetime.now().strftime("%m-%Y")
+
+            # ── Saldos de cuentas ──────────────────────────────────────────
+            balances = {}
+            for _, row in df_ctas.iterrows():
+                balances[row["Nombre_Cuenta"]] = {
+                    "tipo":    row["Tipo_Cuenta"],
+                    "balance": float(row["Balance_Inicial"]),
+                }
+
+            if not df_tx.empty:
+                for _, tx in df_tx.iterrows():
+                    cuenta = tx.get("Cuenta_Origen", "")
+                    tipo   = tx.get("Tipo", "")
+                    monto  = float(tx.get("Monto", 0))
+
+                    if cuenta not in balances:
+                        continue
+
+                    tipo_cuenta = balances[cuenta]["tipo"]
+
+                    if tipo == "Ingreso":
+                        balances[cuenta]["balance"] += monto
+                    elif tipo == "Egreso":
+                        if tipo_cuenta == "Tarjeta de Crédito":
+                            balances[cuenta]["balance"] += monto  # Aumenta deuda TC
+                        else:
+                            balances[cuenta]["balance"] -= monto
+                    elif tipo == "Transferencia":
+                        balances[cuenta]["balance"] -= monto  # Pago reduce saldo banco
+                        # Si hay cuenta_destino en el futuro, se incrementaría allá
+
+            # ── Métricas agregadas ─────────────────────────────────────────
+            deuda_tc     = sum(v["balance"] for v in balances.values() if v["tipo"] == "Tarjeta de Crédito")
+            total_ahorro = sum(v["balance"] for v in balances.values() if v["tipo"] in ["Cuenta de Ahorro", "Fondo Inversión"])
+            fondo_emerg  = sum(v["balance"] for v in balances.values() if "emergencia" in v.get("nombre","").lower())
+            disponible   = sum(v["balance"] for v in balances.values() if v["tipo"] == "Cuenta de Ahorro")
+
+            # ── Gasto mes actual ───────────────────────────────────────────
+            gasto_mes = 0
+            if not df_tx.empty and "Fecha" in df_tx.columns:
+                mes_str = datetime.now().strftime("%Y-%m")
+                mask = (
+                    df_tx["Fecha"].astype(str).str.startswith(mes_str) &
+                    (df_tx["Tipo"] == "Egreso")
+                )
+                gasto_mes = df_tx.loc[mask, "Monto"].sum()
+
+            return {
+                "balances":    balances,
+                "deuda_tc":    abs(deuda_tc),
+                "total_ahorro": total_ahorro,
+                "disponible":  disponible,
+                "gasto_mes":   gasto_mes,
+            }
+        except Exception as e:
+            logger.error(f"Error al calcular balances: {e}")
+            return {
+                "balances": {}, "deuda_tc": 0,
+                "total_ahorro": 0, "disponible": 0, "gasto_mes": 0
+            }
+
+    def calcular_presupuesto_vs_real(self, df_tx_filtrado: pd.DataFrame, df_presup_filtrado: pd.DataFrame) -> pd.DataFrame:
+        """Compara presupuesto vs real usando datos pasados por el controlador en memoria."""
+        if df_presup_filtrado.empty:
+            return pd.DataFrame()
+
+        # 1. Agrupar los presupuestos si vienen de múltiples meses
+        df_presup_agrupado = df_presup_filtrado.groupby("Categoria").agg({
+            "Presupuesto_Asignado": "sum",
+            "Porcentaje_Tope": "mean"
+        }).reset_index()
+
+        # 2. Calcular Ingreso Total del periodo para el % Tope
+        ingreso_total = 0.0
+        if not df_tx_filtrado.empty and "Tipo" in df_tx_filtrado.columns:
+            ingreso_total = df_tx_filtrado[df_tx_filtrado["Tipo"] == "Ingreso"]["Monto"].sum()
+
+        # 3. Agrupar Egresos reales
+        if not df_tx_filtrado.empty and "Tipo" in df_tx_filtrado.columns:
+            df_egresos = df_tx_filtrado[df_tx_filtrado["Tipo"] == "Egreso"].copy()
+            gasto_real = df_egresos.groupby("Categoria")["Monto"].sum().reset_index()
+            gasto_real.columns = ["Categoria", "Gasto_Real"]
+        else:
+            gasto_real = pd.DataFrame(columns=["Categoria", "Gasto_Real"])
+
+        # 4. Unir y calcular diferencias
+        df_merged = df_presup_agrupado.merge(gasto_real, on="Categoria", how="left")
+        df_merged["Gasto_Real"] = df_merged["Gasto_Real"].fillna(0)
+        df_merged["Diferencia"] = df_merged["Presupuesto_Asignado"] - df_merged["Gasto_Real"]
+        df_merged["Pct_Consumido"] = (df_merged["Gasto_Real"] / df_merged["Presupuesto_Asignado"].replace(0, 1) * 100).round(1)
+        
+        if "Porcentaje_Tope" not in df_merged.columns: 
+            df_merged["Porcentaje_Tope"] = 0.0
+        df_merged["Pct_Ingreso_Real"] = (df_merged["Gasto_Real"] / ingreso_total * 100).round(1) if ingreso_total > 0 else 0.0
+
+        def semaforo(row):
+            tope, pct_ing, pct_presup = row["Porcentaje_Tope"], row["Pct_Ingreso_Real"], row["Pct_Consumido"]
+            if tope > 0:
+                if pct_ing > tope: return "rojo"
+                elif pct_ing >= (tope * 0.8): return "amarillo"
+                return "verde"
+            if pct_presup >= 100: return "rojo"
+            if pct_presup >= 80: return "amarillo"
+            return "verde"
+
+        df_merged["Semaforo"] = df_merged.apply(semaforo, axis=1)
+        return df_merged
+
+    def get_gastos_por_categoria_mes(self, mes_anio: str = None) -> pd.DataFrame:
+        """
+        Agrupa egresos por categoría en el mes actual para el donut chart.
+        """
+        df_tx = self.get_transacciones()
+        if df_tx.empty:
+            return pd.DataFrame()
+        try:
+            mes_str = _mes_anio_to_str(mes_anio) if mes_anio else datetime.now().strftime("%Y-%m")
+            mask = (
+                df_tx["Fecha"].astype(str).str.startswith(mes_str) &
+                (df_tx["Tipo"] == "Egreso")
+            )
+            df_filtrado = df_tx.loc[mask].copy()
+            if df_filtrado.empty:
+                return pd.DataFrame()
+            return df_filtrado.groupby("Categoria")["Monto"].sum().reset_index()
+        except Exception as e:
+            logger.error(f"Error al obtener gastos por categoría: {e}")
+            return pd.DataFrame()
+    def upsert_presupuesto(self, mes_anio: str, categoria: str, monto: float, porcentaje_tope: float) -> bool:
+        """
+        Busca si ya existe un presupuesto para el mes (MM-yyyy) y categoría indicados.
+        Si existe, actualiza la fila. Si no existe, inserta una nueva.
+        """
+        ws = self._get_worksheet("presupuesto")
+        if ws is None:
+            return False
+        
+        try:
+            records = ws.get_all_records()
+            fila_existente = None
+            
+            for index, record in enumerate(records):
+                # Validamos coincidencia exacta de texto: '06-2026' == '06-2026' y Categoría
+                if str(record.get("Mes_Anio")) == str(mes_anio) and str(record.get("Categoria")) == str(categoria):
+                    fila_existente = index + 2 
+                    break
+            
+            valores = [mes_anio, categoria, monto, porcentaje_tope]
+            
+            if fila_existente:
+                # Si existe, actualizamos exactamente esa fila
+                ws.update(f"A{fila_existente}:D{fila_existente}", [valores])
+                logger.info(f"Fila {fila_existente} actualizada para {categoria} en el mes {mes_anio}.")
+            else:
+                # Si no existe, la añadimos como nueva línea
+                ws.append_row(valores)
+                logger.info(f"Nueva línea insertada para {categoria} en el mes {mes_anio}.")
+                
+            return True
+            
+        except Exception as e:
+            logger.error(f"Error al hacer upsert en presupuesto: {e}")
+            return False
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                       FUNCIONES AUXILIARES                                ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+def _empty_df(columns: list) -> pd.DataFrame:
+    """Retorna un DataFrame vacío con las columnas especificadas."""
+    return pd.DataFrame(columns=columns)
+
+
+def _generar_id_tx() -> str:
+    """Genera un ID único para cada transacción: TX-YYYYMMDD-HHMMSS"""
+    return f"TX-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+
+
+def _sanitize_transacciones(df: pd.DataFrame) -> pd.DataFrame:
+    """Limpia y tipifica el DataFrame de transacciones."""
+    if "Fecha" in df.columns:
+        df["Fecha"] = pd.to_datetime(df["Fecha"], errors="coerce").dt.strftime("%Y-%m-%d")
+    if "Monto" in df.columns:
+        df["Monto"] = pd.to_numeric(
+            df["Monto"].astype(str).str.replace(",", "."), errors="coerce"
+        ).fillna(0)
+    return df
+
+
+def _mes_anio_to_str(mes_anio: str) -> str:
+    """Convierte '06-2026' a '2026-06' para comparar con fechas ISO."""
+    try:
+        partes = mes_anio.split("-")
+        return f"{partes[1]}-{partes[0]}"
+    except Exception:
+        return datetime.now().strftime("%Y-%m")
+
+
+# ── Instancia global (singleton) ─────────────────────────────────────────────
+db = GoogleSheetsDB()

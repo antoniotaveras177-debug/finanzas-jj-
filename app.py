@@ -1,0 +1,1281 @@
+"""
+app.py - Aplicación principal Dash para Finanzas en Pareja: Jose & Jeanny
+Backend: Flask + Dash | UI: Dash Bootstrap Components (tema FLATLY)
+Gráficos: Plotly | Base de datos: Google Sheets via gspread
+"""
+
+import os
+import logging
+from datetime import datetime
+
+import dash
+from dash import dcc, html, Input, Output, State, callback_context, no_update, dash_table
+import dash_bootstrap_components as dbc
+import plotly.graph_objects as go
+import plotly.express as px
+import pandas as pd
+
+from database import db
+
+# ─── Logging ─────────────────────────────────────────────────────────────────
+logger = logging.getLogger(__name__)
+
+# ─── Constantes de UI ────────────────────────────────────────────────────────
+RESPONSABLES   = ["Jose", "Jeanny"]
+TIPOS          = ["Ingreso", "Egreso", "Transferencia"]
+TIPOS_CUENTA   = ["Cuenta de Ahorro", "Tarjeta de Crédito", "Préstamo", "Fondo Inversión"]
+
+CATEGORIAS = {
+    "Ingreso":        ["Salario", "Freelance", "Inversiones", "Otros Ingresos"],
+    "Egreso":         ["Hogar", "Alimentación", "Transporte", "Salud","Diezmo",
+                       "Entretenimiento", "Deudas", "Ahorros", "Extras","Higiene Personal"],
+    "Transferencia":  ["Pago TC", "Transferencia entre Cuentas", "Ahorro", "Inversión"],
+}
+
+COLORES = {
+    "verde":    "#2ecc71",
+    "amarillo": "#f39c12",
+    "rojo":     "#e74c3c",
+    "azul":     "#2c3e50",
+    "gris":     "#95a5a6",
+}
+
+# Paleta Plotly personalizada
+PLOTLY_COLORS = [
+    "#2c3e50", "#3498db", "#2ecc71", "#e74c3c",
+    "#f39c12", "#9b59b6", "#1abc9c", "#e67e22",
+]
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                       INICIALIZACIÓN DE LA APP                            ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+app = dash.Dash(
+    __name__,
+    external_stylesheets=[
+        dbc.themes.FLATLY,
+        dbc.icons.FONT_AWESOME,
+        "https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap",
+    ],
+    suppress_callback_exceptions=True,
+    title="💰 Finanzas JJ",
+    meta_tags=[
+        {"name": "viewport", "content": "width=device-width, initial-scale=1.0"},
+        {"name": "description", "content": "Gestión de finanzas en pareja - Jose & Jeanny"},
+    ],
+)
+
+server = app.server  # Flask server para despliegue
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                       COMPONENTES REUTILIZABLES                           ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+def crear_filtro_tiempo() -> dbc.Card:
+    return dbc.Card([
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    html.I(className="fas fa-calendar-alt me-2 text-primary"),
+                    html.Strong("Filtrar Dashboard por Período:")
+                ], width="auto", className="d-flex align-items-center mb-2 mb-md-0"),
+                dbc.Col([
+                    dbc.Select(
+                        id="filtro-periodo",
+                        options=[
+                            {"label": "📅 Mes Actual", "value": "mes_actual"},
+                            {"label": "🗓️ Trimestre Actual", "value": "trimestre_actual"},
+                            {"label": "📆 Año Actual", "value": "anio_actual"},
+                            {"label": "⏳ Todo el Historial", "value": "todo"},
+                        ],
+                        value="mes_actual",
+                    )
+                ], xs=12, md=4),
+            ], align="center")
+        ])
+    ], className="shadow-sm mb-4")
+
+def obtener_fechas_filtro(periodo: str):
+    """Convierte la selección del dropdown en fechas de inicio y fin."""
+    hoy = datetime.now()
+    if periodo == "mes_actual":
+        inicio = hoy.replace(day=1).strftime("%Y-%m-%d")
+        mes_sig, anio_sig = (hoy.month % 12) + 1, hoy.year + (1 if hoy.month == 12 else 0)
+        fin = (datetime(anio_sig, mes_sig, 1) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    elif periodo == "trimestre_actual":
+        q = (hoy.month - 1) // 3 + 1
+        inicio = datetime(hoy.year, 3 * q - 2, 1).strftime("%Y-%m-%d")
+        mes_sig, anio_sig = (3 * q) % 12 + 1, hoy.year + (1 if 3 * q == 12 else 0)
+        fin = (datetime(anio_sig, mes_sig, 1) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    elif periodo == "anio_actual":
+        inicio, fin = f"{hoy.year}-01-01", f"{hoy.year}-12-31"
+    else: # todo
+        inicio, fin = "2000-01-01", "2099-12-31"
+    return inicio, fin
+
+def kpi_card(titulo: str, valor: str, subtitulo: str, icono: str, color: str) -> dbc.Card:
+    """Genera una tarjeta KPI con ícono y valor principal."""
+    return dbc.Card(
+        dbc.CardBody([
+            html.Div([
+                html.Div([
+                    html.I(className=f"fas {icono} fa-2x", style={"color": color}),
+                ], className="kpi-icon"),
+                html.Div([
+                    html.P(titulo, className="kpi-titulo text-muted mb-0"),
+                    html.H4(valor, className="kpi-valor fw-bold mb-0"),
+                    html.Small(subtitulo, className="text-muted"),
+                ]),
+            ], className="d-flex align-items-center gap-3"),
+        ]),
+        className="shadow-sm h-100 kpi-card",
+    )
+
+
+def semaforo_badge(semaforo: str) -> html.Span:
+    """Genera un badge de semáforo."""
+    config = {
+        "verde":    ("success", "● OK"),
+        "amarillo": ("warning", "● Alerta"),
+        "rojo":     ("danger",  "● Excedido"),
+    }
+    color, texto = config.get(semaforo, ("secondary", "N/A"))
+    return dbc.Badge(texto, color=color, className="ms-2")
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                            LAYOUT PRINCIPAL                               ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+def crear_navbar() -> dbc.Navbar:
+    return dbc.Navbar(
+        dbc.Container([
+            dbc.NavbarBrand([
+                html.I(className="fas fa-wallet me-2"),
+                "Finanzas JJ"
+            ], className="fw-bold fs-4"),
+            dbc.Nav([
+                dbc.NavItem(dbc.NavLink(
+                    [html.I(className="fas fa-chart-pie me-1"), "Dashboard"],
+                    href="#dashboard", external_link=True
+                )),
+                dbc.NavItem(dbc.NavLink(
+                    [html.I(className="fas fa-plus-circle me-1"), "Registrar"],
+                    href="#formulario", external_link=True
+                )),
+                dbc.NavItem(dbc.NavLink(
+                    [html.I(className="fas fa-list me-1"), "Historial"],
+                    href="#historial", external_link=True
+                )),
+                # NUEVO: Botón general de actualizar
+                dbc.NavItem(
+                    dbc.Button(
+                        [html.I(className="fas fa-sync-alt me-2"), "Actualizar Todo"],
+                        id="btn-refresh-global",
+                        color="success",
+                        className="ms-md-3 mt-2 mt-md-0 fw-bold",
+                        size="sm",
+                        n_clicks=0,
+                    ),
+                    className="d-flex align-items-center"
+                ),
+            ], className="ms-auto", navbar=True),
+        ], fluid=True),
+        color="primary",
+        dark=True,
+        className="mb-4 shadow",
+        sticky="top",
+    )
+
+
+def crear_seccion_kpis() -> html.Div:
+    return html.Div([
+        html.H5([html.I(className="fas fa-tachometer-alt me-2"), "DASHBOARD"],
+                className="text-primary fw-bold mb-3", id="dashboard"),
+        dbc.Row(id="kpi-row", className="g-3 mb-4"),
+    ])
+
+
+def crear_formulario() -> dbc.Card:
+    """Formulario de registro de transacciones — optimizado para móvil."""
+    return dbc.Card([
+        dbc.CardHeader([
+            html.I(className="fas fa-plus-circle me-2 text-success"),
+            html.Strong("Registrar Nueva Transacción"),
+        ]),
+        dbc.CardBody([
+            # Alerta de feedback
+            dbc.Alert(id="alerta-formulario", is_open=False, dismissable=True, className="mb-3"),
+
+            dbc.Row([
+                # Fila 1: Fecha y Responsable
+                dbc.Col([
+                    dbc.Label("📅 Fecha", html_for="inp-fecha"),
+                    dbc.Input(
+                        id="inp-fecha", type="date",
+                        value=datetime.now().strftime("%Y-%m-%d"),
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=6),
+                dbc.Col([
+                    dbc.Label("👤 Responsable", html_for="inp-responsable"),
+                    dbc.Select(
+                        id="inp-responsable",
+                        options=[{"label": r, "value": r} for r in RESPONSABLES],
+                        value=RESPONSABLES[0],
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=6),
+
+                # Fila 2: Tipo y Cuenta Origen
+                dbc.Col([
+                    dbc.Label("🔄 Tipo", html_for="inp-tipo"),
+                    dbc.Select(
+                        id="inp-tipo",
+                        options=[{"label": t, "value": t} for t in TIPOS],
+                        value="Egreso",
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=6),
+                dbc.Col([
+                    dbc.Label("🏦 Cuenta / Tarjeta", html_for="inp-cuenta"),
+                    dbc.Select(
+                        id="inp-cuenta",
+                        options=[{"label": c, "value": c} for c in db.get_cuentas()["Nombre_Cuenta"].unique()] if not db.get_cuentas().empty else [],
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=6),
+
+                # Fila 3: Categoría y Subcategoría
+                dbc.Col([
+                    dbc.Label("📁 Categoría", html_for="inp-categoria"),
+                    dbc.Select(
+                        id="inp-categoria",
+                        options=[{"label": c, "value": c} for c in CATEGORIAS["Egreso"]],
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=6),
+                dbc.Col([
+                    dbc.Label("🔖 Subcategoría (opcional)", html_for="inp-subcategoria"),
+                    dbc.Input(
+                        id="inp-subcategoria", type="text",
+                        placeholder="Ej: Supermercado, Gasolina...",
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=6),
+
+                # Fila 4: Monto y Detalle
+                dbc.Col([
+                    dbc.Label("💵 Monto (RD$)", html_for="inp-monto"),
+                    dbc.InputGroup([
+                        dbc.InputGroupText("$"),
+                        dbc.Input(
+                            id="inp-monto", type="number",
+                            placeholder="0.00", min=0, step=0.01,
+                            className="",
+                        ),
+                    ], className="mb-3"),
+                ], xs=12, sm=6),
+                dbc.Col([
+                    dbc.Label("📝 Detalle / Descripción", html_for="inp-detalle"),
+                    dbc.Input(
+                        id="inp-detalle", type="text",
+                        placeholder="Descripción breve...",
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=6),
+            ]),
+
+            # Campo oculto para ID de edición
+            dcc.Store(id="store-id-edicion"),
+
+            dbc.Row([
+                dbc.Col([
+                    dbc.Button(
+                        [html.I(className="fas fa-save me-2"), "Guardar Transacción"],
+                        id="btn-guardar",
+                        color="success",
+                        size="lg",
+                        className="w-100",
+                        n_clicks=0,
+                    ),
+                ], xs=12, sm=8, className="mx-auto"),
+            ]),
+        ]),
+    ], className="shadow-sm mb-4", id="formulario")
+
+
+def crear_tabla_historial() -> dbc.Card:
+    return dbc.Card([
+        dbc.CardHeader([
+            dbc.Row([
+                dbc.Col([
+                    html.I(className="fas fa-history me-2"),
+                    html.Strong("Historial de Transacciones"),
+                ], xs=12, md=6),
+                dbc.Col([
+                    dbc.Button(
+                        [html.I(className="fas fa-sync-alt me-1"), "Actualizar"],
+                        id="btn-refresh",
+                        color="outline-primary",
+                        size="sm",
+                        n_clicks=0,
+                        className="float-end",
+                    ),
+                ], xs=12, md=6),
+            ], align="center"),
+        ]),
+        dbc.CardBody([
+            dbc.Alert(id="alerta-tabla", is_open=False, dismissable=True, className="mb-3"),
+            dbc.Row([
+                dbc.Col([
+                    dbc.Select(
+                        id="filtro-tipo",
+                        options=[
+                            {"label": "Todos los tipos", "value": ""},
+                            *[{"label": t, "value": t} for t in TIPOS],
+                        ],
+                        value="",
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=4),
+                dbc.Col([
+                    dbc.Select(
+                        id="filtro-responsable",
+                        options=[
+                            {"label": "Todos", "value": ""},
+                            *[{"label": r, "value": r} for r in RESPONSABLES],
+                        ],
+                        value="",
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=4),
+                dbc.Col([
+                    dbc.Input(
+                        id="filtro-busqueda",
+                        type="text",
+                        placeholder="🔍 Buscar...",
+                        className="mb-3",
+                    ),
+                ], xs=12, sm=4),
+            ]),
+            dash_table.DataTable(
+                id="tabla-transacciones",
+                columns=[
+                    {"name": "ID",           "id": "ID_Tx",        "deletable": False},
+                    {"name": "Fecha",        "id": "Fecha",        "deletable": False},
+                    {"name": "Responsable",  "id": "Responsable",  "deletable": False},
+                    {"name": "Tipo",         "id": "Tipo",         "deletable": False},
+                    {"name": "Categoría",    "id": "Categoria",    "deletable": False},
+                    {"name": "Subcategoría", "id": "Subcategoria", "deletable": False},
+                    {"name": "Cuenta",       "id": "Cuenta_Origen","deletable": False},
+                    {"name": "Detalle",      "id": "Detalle",      "deletable": False},
+                    {"name": "Monto (RD$)",  "id": "Monto",        "deletable": False},
+                ],
+                data=[],
+                page_size=15,
+                page_action="native",
+                sort_action="native",
+                filter_action="none",
+                row_selectable="single",
+                selected_rows=[],
+                style_table={"overflowX": "auto"},
+                style_header={
+                    "backgroundColor": "#2c3e50",
+                    "color": "white",
+                    "fontWeight": "bold",
+                    "fontSize": "13px",
+                },
+                style_cell={
+                    "fontSize": "13px",
+                    "padding": "8px",
+                    "textAlign": "left",
+                    "fontFamily": "Nunito, sans-serif",
+                },
+                style_data_conditional=[
+                    {"if": {"row_index": "odd"},
+                     "backgroundColor": "#f8f9fa"},
+                    {"if": {"filter_query": '{Tipo} = "Ingreso"'},
+                     "color": "#27ae60", "fontWeight": "600"},
+                    {"if": {"filter_query": '{Tipo} = "Egreso"'},
+                     "color": "#e74c3c"},
+                    {"if": {"filter_query": '{Tipo} = "Transferencia"'},
+                     "color": "#2980b9"},
+                ],
+                style_as_list_view=True,
+            ),
+            # Botones de acción (Editar / Eliminar)
+            dbc.Row([
+                dbc.Col([
+                    dbc.Button(
+                        [html.I(className="fas fa-edit me-1"), "Editar Seleccionada"],
+                        id="btn-editar",
+                        color="warning",
+                        size="sm",
+                        className="me-2",
+                        n_clicks=0,
+                        disabled=True,
+                    ),
+                    dbc.Button(
+                        [html.I(className="fas fa-trash me-1"), "Eliminar Seleccionada"],
+                        id="btn-eliminar",
+                        color="danger",
+                        size="sm",
+                        n_clicks=0,
+                        disabled=True,
+                    ),
+                ], className="mt-3"),
+            ]),
+        ]),
+    ], className="shadow-sm mb-4", id="historial")
+
+
+def crear_seccion_graficos() -> html.Div:
+    return html.Div([
+        html.H5(
+        ),
+        dbc.Row([
+            # Gráfico barras apiladas
+            dbc.Col([
+                dbc.Card([
+                    dbc.CardHeader([
+                        html.I(className="fas fa-chart-bar me-2"),
+                        "Ingresos vs. Egresos por Mes"
+                    ]),
+                    dbc.CardBody([
+                        dcc.Graph(id="grafico-ing-vs-egr", config={"displayModeBar": False}),
+                    ]),
+                ], className="shadow-sm h-100"),
+            ], xs=12, lg=7, className="mb-4"),
+
+            # Gráfico donut
+            dbc.Col([
+                dbc.Card([
+                    dbc.CardHeader([
+                        html.I(className="fas fa-chart-pie me-2"),
+                        "Gastos por Categoría (Mes Actual)"
+                    ]),
+                    dbc.CardBody([
+                        dcc.Graph(id="grafico-donut", config={"displayModeBar": False}),
+                    ]),
+                ], className="shadow-sm h-100"),
+            ], xs=12, lg=5, className="mb-4"),
+        ]),
+
+        # Presupuesto vs. Realidad (Semáforo)
+        dbc.Card([
+            dbc.CardHeader([
+                html.I(className="fas fa-traffic-light me-2"),
+                "Presupuesto vs. Realidad — Semáforo Mensual"
+            ]),
+            dbc.CardBody([
+                html.Div(id="tabla-presupuesto-semaforo"),
+            ]),
+        ], className="shadow-sm mb-4"),
+
+        # Patrimonio y deudas
+        dbc.Row([
+            dbc.Col([
+                dbc.Card([
+                    dbc.CardHeader([
+                        html.I(className="fas fa-piggy-bank me-2"), "Estado Patrimonial"
+                    ]),
+                    dbc.CardBody([html.Div(id="tabla-patrimonio")]),
+                ], className="shadow-sm"),
+            ], xs=12, md=6, className="mb-4"),
+            dbc.Col([
+                dbc.Card([
+                    dbc.CardHeader([
+                        html.I(className="fas fa-credit-card me-2"), "Deudas y Pasivos"
+                    ]),
+                    dbc.CardBody([html.Div(id="tabla-pasivos")]),
+                ], className="shadow-sm"),
+            ], xs=12, md=6, className="mb-4"),
+        ]),
+    ])
+#15 modificar presupuesto mensual
+def crear_formulario_presupuesto() -> dbc.Card:
+    return dbc.Card([
+        dbc.CardHeader([
+            html.I(className="fas fa-sliders-h me-2 text-primary"),
+            html.Strong("Modificar Presupuesto y Topes")
+        ]),
+        dbc.CardBody([
+            dbc.Alert(id="alerta-presupuesto", is_open=False, dismissable=True, className="mb-3"),
+            dbc.Row([
+                dbc.Col([
+                    dbc.Label("Categoría", html_for="inp-pres-cat"),
+                    dbc.Select(
+                        id="inp-pres-cat",
+                        options=[{"label": c, "value": c} for c in CATEGORIAS["Egreso"]],
+                        className="mb-3",
+                    ),
+                ], xs=12, md=4),
+                dbc.Col([
+                    dbc.Label("Presupuesto Asignado (RD$)", html_for="inp-pres-monto"),
+                    dbc.Input(id="inp-pres-monto", type="number", min=0, step=0.01, placeholder="0.00", className="mb-3"),
+                ], xs=12, md=4),
+                dbc.Col([
+                    dbc.Label("Tope de Ingresos (%)", html_for="inp-pres-porc"),
+                    dbc.InputGroup([
+                        dbc.Input(id="inp-pres-porc", type="number", min=0, max=100, step=0.1, placeholder="Ej: 15"),
+                        dbc.InputGroupText("%")
+                    ], className="mb-3")
+                ], xs=12, md=4),
+            ]),
+            dbc.Button(
+                [html.I(className="fas fa-save me-2"), "Actualizar Presupuesto"], 
+                id="btn-guardar-presupuesto", color="primary", className="w-100"
+            )
+        ])
+    ], className="shadow-sm mb-4", id="config-presupuesto")
+#16 generar filas presupuesto mensual
+
+def generar_filas_presupuesto(df_presupuesto: pd.DataFrame) -> list:
+    if df_presupuesto.empty:
+        return [html.Tr([html.Td("No hay datos de presupuesto", colSpan=7, className="text-center")])]
+    
+    filas = []
+    for _, row in df_presupuesto.iterrows():
+        cat = row.get("Categoria", "")
+        presup = f"RD$ {row.get('Presupuesto_Asignado', 0):,.2f}"
+        gasto = f"RD$ {row.get('Gasto_Real', 0):,.2f}"
+        diff = f"RD$ {row.get('Diferencia', 0):,.2f}"
+        
+        # Nuevos campos de porcentaje
+        tope = f"{row.get('Porcentaje_Tope', 0):.1f}%"
+        pct_ingreso = f"{row.get('Pct_Ingreso_Real', 0):.1f}%"
+        
+        semaforo = row.get("Semaforo", "verde")
+        
+        # Colores Bootstrap
+        if semaforo == "rojo":
+            color_class = "danger"
+        elif semaforo == "amarillo":
+            color_class = "warning"
+        else:
+            color_class = "success"
+            
+        badge = dbc.Badge(semaforo.upper(), color=color_class, className="p-2 w-100")
+        
+        filas.append(html.Tr([
+            html.Td(cat, className="fw-bold"),
+            html.Td(presup),
+            html.Td(gasto),
+            html.Td(diff, className=f"text-{color_class} fw-bold"),
+            html.Td(tope, className="text-primary text-center"), # Nueva columna (El tope que definiste)
+            html.Td(pct_ingreso, className="fw-bold text-center"), # Nueva columna (Lo que llevas consumido)
+            html.Td(badge, className="text-center align-middle")
+        ]))
+    return filas
+
+# ── Layout completo ───────────────────────────────────────────────────────────
+
+app.layout = dbc.Container([
+    dcc.Interval(id="intervalo-refresh", interval=5 * 60 * 1000, n_intervals=0),
+    dcc.Store(id="store-transacciones"),
+    dcc.Store(id="store-balances"),
+    dcc.Store(id="store-cuentas"),
+    dcc.Store(id="store-rango-fechas"),
+    dcc.Store(id="store-presupuesto-crudo"), 
+    crear_navbar(),
+
+    crear_filtro_tiempo(), # NUEVO
+
+    # Sección KPIs
+    crear_seccion_kpis(),
+
+    # Gráficos
+    crear_seccion_graficos(),
+
+    # NUEVO: Formulario para modificar el presupuesto y los topes
+    dbc.Row([
+        dbc.Col(crear_formulario_presupuesto(), xs=12)
+    ]),
+   
+   
+
+    # Formulario de registro
+    dbc.Row([
+        dbc.Col(crear_formulario(), xs=12, lg=7),
+        dbc.Col([
+            dbc.Card([
+                dbc.CardHeader([
+                    html.I(className="fas fa-lightbulb me-2 text-warning"),
+                    html.Strong("Guía de Registro"),
+                ]),
+                dbc.CardBody([
+                    html.P("💳 Tarjetas de Crédito:", className="fw-bold mb-1"),
+                    html.Ul([
+                        html.Li("Gastos TC → Tipo: Egreso, Cuenta: Nombre TC"),
+                        html.Li("Pago TC → Tipo: Transferencia, Cuenta: Banco origen"),
+                    ], className="small"),
+                    html.Hr(),
+                    html.P("🏦 Ahorros e Inversiones:", className="fw-bold mb-1"),
+                    html.Ul([
+                        html.Li("Depósito ahorro → Tipo: Transferencia"),
+                        html.Li("Retiro → Tipo: Egreso desde cuenta de ahorro"),
+                    ], className="small"),
+                    html.Hr(),
+                    html.P("📅 Tip:", className="fw-bold mb-1"),
+                    html.P(
+                        "El ID de transacción se genera automáticamente con la fecha y hora actual.",
+                        className="small text-muted"
+                    ),
+                ]),
+            ], className="shadow-sm"),
+        ], xs=12, lg=5),
+    ], className="mb-4"),
+    
+
+
+
+    # Tabla historial
+    crear_tabla_historial(),
+
+    # Modal de confirmación de eliminación
+    dbc.Modal([
+        dbc.ModalHeader("⚠️ Confirmar Eliminación"),
+        dbc.ModalBody("¿Estás seguro de que deseas eliminar esta transacción? Esta acción no se puede deshacer."),
+        dbc.ModalFooter([
+            dbc.Button("Cancelar", id="btn-cancelar-eliminar", color="secondary", n_clicks=0),
+            dbc.Button("Sí, Eliminar", id="btn-confirmar-eliminar", color="danger", n_clicks=0),
+        ]),
+    ], id="modal-eliminar", is_open=False),
+
+    dcc.Store(id="store-id-a-eliminar"),
+
+    html.Footer([
+        html.Hr(),
+        html.P(
+            [
+                html.I(className="fas fa-heart text-danger me-1"),
+                f" Finanzas JJ — Jose & Jeanny © {datetime.now().year}"
+            ],
+            className="text-center text-muted small",
+        ),
+    ]),
+
+], fluid=True, className="px-3 px-md-4")
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                              CALLBACKS                                    ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+# ── 1. Carga inicial de datos ────────────────────────────────────────────────
+
+@app.callback(
+    Output("store-transacciones", "data"),
+    Output("store-balances", "data"),
+    Output("store-cuentas", "data"),
+    Output("store-presupuesto-crudo", "data"), # Enviamos la data cruda aquí
+    Input("intervalo-refresh", "n_intervals"),
+    Input("btn-refresh", "n_clicks"),
+    Input("btn-refresh-global", "n_clicks"),
+)
+def cargar_datos(n_intervals, n_hist, n_glob):
+    """Hace una ÚNICA llamada a la API y distribuye los datos en memoria."""
+    try:
+        logger.info("Solicitando datos maestros a Google Sheets...")
+        df_tx = db.get_transacciones()
+        balances = db.calcular_balances()
+        df_ctas = db.get_cuentas()
+        df_presup = db.get_presupuesto() # Carga completa una sola vez
+        
+        return (
+            df_tx.to_dict("records"), 
+            balances, 
+            df_ctas.to_dict("records"),
+            df_presup.to_dict("records")
+        )
+    except Exception as e:
+        logger.error(f"Error crítico en carga masiva: {e}")
+        return [], {}, [], []
+
+
+# ── 2. KPI Cards ─────────────────────────────────────────────────────────────
+
+@app.callback(
+    Output("kpi-row", "children"),
+    Input("store-balances", "data"),
+    Input("store-transacciones", "data"),
+)
+def actualizar_kpis(balances, txs):
+    if not balances:
+        balances = {}
+
+    disponible    = balances.get("disponible", 0)
+    deuda_tc      = balances.get("deuda_tc", 0)
+    total_ahorro  = balances.get("total_ahorro", 0)
+    gasto_mes     = balances.get("gasto_mes", 0)
+
+    # Calcular % presupuesto consumido
+    try:
+        df_pres = db.get_presupuesto(datetime.now().strftime("%m-%Y"))
+        total_presup = df_pres["Presupuesto_Asignado"].sum() if not df_pres.empty else 0
+        pct_presup = round(gasto_mes / total_presup * 100, 1) if total_presup > 0 else 0
+    except Exception:
+        pct_presup = 0
+
+    def fmt(v): return f"RD$ {v:,.2f}"
+
+    cards = [
+        dbc.Col(kpi_card(
+            "Disponible en Cuentas", fmt(disponible),
+            "Balance en cuentas de ahorro", "fa-wallet", "#2ecc71"
+        ), xs=12, sm=6, xl=3),
+        dbc.Col(kpi_card(
+            "Deuda Total TC", fmt(deuda_tc),
+            "Saldo en tarjetas de crédito", "fa-credit-card", "#e74c3c"
+        ), xs=12, sm=6, xl=3),
+        dbc.Col(kpi_card(
+            "Total Ahorrado", fmt(total_ahorro),
+            "Ahorros + Fondos de inversión", "fa-piggy-bank", "#3498db"
+        ), xs=12, sm=6, xl=3),
+        dbc.Col(kpi_card(
+            "Presupuesto Consumido", f"{pct_presup}%",
+            f"Gasto mes: {fmt(gasto_mes)}", "fa-chart-line",
+            "#f39c12" if pct_presup < 80 else "#e74c3c"
+        ), xs=12, sm=6, xl=3),
+    ]
+    return cards
+
+    
+# ── 3. Categorías dinámicas según Tipo ───────────────────────────────────────
+
+@app.callback(
+    Output("inp-categoria", "options"),
+    Output("inp-categoria", "value"),
+    Input("inp-tipo", "value"),
+)
+def actualizar_categorias(tipo):
+    # Si la app arranca sin tipo seleccionado, usamos Egreso por defecto
+    print("CAMBIO DE TIPO:", tipo)
+
+    if not tipo:
+        tipo = "Egreso"
+
+    cats = CATEGORIAS.get(tipo, [])
+
+    opts = [{"label": c, "value": c} for c in cats]
+
+    return opts, (cats[0] if cats else None)
+
+
+# ── 4. Cuentas disponibles ────────────────────────────────────────────────────
+
+@app.callback(
+    Output("inp-cuenta", "options"),
+    Input("store-cuentas", "data"),
+)
+def actualizar_cuentas(cuentas_data):
+    if not cuentas_data:
+        return []
+    return [{"label": c["Nombre_Cuenta"], "value": c["Nombre_Cuenta"]} for c in cuentas_data]
+# ── Callback Filtro de Tiempo en Memoria ──────────────────────────────────────
+
+@app.callback(
+    Output("store-rango-fechas", "data"),
+    Input("filtro-periodo", "value"),
+    prevent_initial_call=False
+)
+def filtrar_fechas_locales(periodo):
+    if not periodo: periodo = "mes_actual"
+    inicio, fin = obtener_fechas_filtro(periodo)
+    return {"inicio": inicio, "fin": fin, "periodo": periodo}
+
+# ── 5. Guardar transacción (Insertar o Actualizar) ────────────────────────────
+
+@app.callback(
+    Output("alerta-formulario", "children"),
+    Output("alerta-formulario", "color"),
+    Output("alerta-formulario", "is_open"),
+    Output("intervalo-refresh", "n_intervals"),
+    Input("btn-guardar", "n_clicks"),
+    State("inp-fecha", "value"),
+    State("inp-responsable", "value"),
+    State("inp-tipo", "value"),
+    State("inp-categoria", "value"),
+    State("inp-subcategoria", "value"),
+    State("inp-cuenta", "value"),
+    State("inp-detalle", "value"),
+    State("inp-monto", "value"),
+    State("store-id-edicion", "data"),
+    State("intervalo-refresh", "n_intervals"),
+    prevent_initial_call=True,
+    allow_duplicate=True,
+)
+def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
+                        subcategoria, cuenta, detalle, monto,
+                        id_edicion, n_intervals):
+    print("BOTON GUARDAR PRESIONADO")
+
+    if not n_clicks:
+        return no_update, no_update, False, no_update
+
+    # Validaciones
+    errores = []
+    if not fecha:        errores.append("Fecha requerida.")
+    if not responsable:  errores.append("Responsable requerido.")
+    if not tipo:         errores.append("Tipo requerido.")
+    if not categoria:    errores.append("Categoría requerida.")
+    if not cuenta:       errores.append("Cuenta/Tarjeta requerida.")
+    if monto is None or monto <= 0:
+        errores.append("Monto debe ser mayor a 0.")
+
+    if errores:
+        return " | ".join(errores), "danger", True, no_update, id_edicion, no_update, no_update, no_update, no_update
+
+    datos = {
+        "Fecha":        fecha,
+        "Responsable":  responsable,
+        "Tipo":         tipo,
+        "Categoria":    categoria,
+        "Subcategoria": subcategoria or "",
+        "Cuenta_Origen": cuenta,
+        "Detalle":      detalle or "",
+        "Monto":        monto,
+    }
+
+    try:
+        if id_edicion:
+            print(datos)
+            exito = db.actualizar_transaccion(id_edicion, datos)
+            msg = f"✅ Transacción {id_edicion} actualizada." if exito else "❌ Error al actualizar."
+        else:
+            exito = db.insertar_transaccion(datos)
+            msg = "✅ Transacción guardada exitosamente." if exito else "❌ Error al guardar."
+
+        color  = "success" if exito else "danger"
+        btn_txt = [html.I(className="fas fa-save me-2"), "Guardar Transacción"]
+        return msg, color, True, n_intervals + 1
+
+    except Exception as e:
+        logger.error(f"Error al guardar: {e}")
+        return f"❌ Error inesperado: {str(e)}", "danger", True, no_update, id_edicion, no_update, no_update, no_update, no_update
+
+
+# ── 6. Tabla de transacciones ─────────────────────────────────────────────────
+
+@app.callback(
+    Output("tabla-transacciones", "data"),
+    Input("store-transacciones", "data"),
+    Input("filtro-tipo", "value"),
+    Input("filtro-responsable", "value"),
+    Input("filtro-busqueda", "value"),
+)
+def actualizar_tabla(txs, filtro_tipo, filtro_resp, busqueda):
+    if not txs:
+        return []
+    df = pd.DataFrame(txs)
+    if df.empty:
+        return []
+
+    if filtro_tipo:
+        df = df[df["Tipo"] == filtro_tipo]
+    if filtro_resp:
+        df = df[df["Responsable"] == filtro_resp]
+    if busqueda:
+        mask = df.apply(lambda row: busqueda.lower() in row.to_string().lower(), axis=1)
+        df = df[mask]
+
+    # Formatear monto
+    if "Monto" in df.columns:
+        df["Monto"] = df["Monto"].apply(lambda x: f"{float(x):,.2f}" if x else "0.00")
+
+    return df.to_dict("records")
+
+
+# ── 7. Habilitar botones cuando hay fila seleccionada ────────────────────────
+
+@app.callback(
+    Output("btn-editar", "disabled"),
+    Output("btn-eliminar", "disabled"),
+    Input("tabla-transacciones", "selected_rows"),
+)
+def habilitar_botones(selected_rows):
+    habilitado = not (selected_rows and len(selected_rows) > 0)
+    return habilitado, habilitado
+
+
+# ── 8. Editar fila seleccionada ───────────────────────────────────────────────
+
+@app.callback(
+    Output("inp-fecha", "value"),
+    Output("inp-responsable", "value"),
+    Output("inp-tipo", "value"),
+    Output("inp-cuenta", "value"),
+    Output("inp-subcategoria", "value"),
+    Output("inp-detalle", "value"),
+    Output("inp-monto", "value"),
+    Output("store-id-edicion", "data"),
+    Output("btn-guardar", "children"),
+    Input("btn-editar", "n_clicks"),
+    State("tabla-transacciones", "selected_rows"),
+    State("tabla-transacciones", "data"),
+    prevent_initial_call=True,
+    allow_duplicate=True,
+)
+def cargar_edicion(n_clicks, selected_rows, data):
+    if not n_clicks or not selected_rows or not data:
+        return [no_update] * 8 + [no_update]
+
+    idx = selected_rows[0]
+    fila = data[idx]
+
+    monto_raw = str(fila.get("Monto", "0")).replace(",", "")
+    try:
+        monto_val = float(monto_raw)
+    except Exception:
+        monto_val = 0
+
+    btn_txt = [html.I(className="fas fa-sync-alt me-2"), "Actualizar Transacción"]
+    return (
+        fila.get("Fecha", ""),
+        fila.get("Responsable", ""),
+        fila.get("Tipo", ""),
+        fila.get("Cuenta_Origen", ""),
+        fila.get("Subcategoria", ""),
+        fila.get("Detalle", ""),
+        monto_val,
+        fila.get("ID_Tx", ""),
+        btn_txt,
+    )
+
+
+# ── 9. Modal de eliminación ───────────────────────────────────────────────────
+
+@app.callback(
+    Output("modal-eliminar", "is_open"),
+    Output("store-id-a-eliminar", "data"),
+    Input("btn-eliminar", "n_clicks"),
+    Input("btn-cancelar-eliminar", "n_clicks"),
+    Input("btn-confirmar-eliminar", "n_clicks"),
+    State("tabla-transacciones", "selected_rows"),
+    State("tabla-transacciones", "data"),
+    State("store-id-a-eliminar", "data"),
+    prevent_initial_call=True,
+)
+def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, selected_rows, data, id_a_eliminar):
+    ctx = callback_context
+    if not ctx.triggered:
+        return False, None
+
+    triggered = ctx.triggered[0]["prop_id"]
+
+    if "btn-eliminar" in triggered and selected_rows and data:
+        fila = data[selected_rows[0]]
+        return True, fila.get("ID_Tx")
+
+    if "btn-cancelar-eliminar" in triggered:
+        return False, None
+
+    if "btn-confirmar-eliminar" in triggered and id_a_eliminar:
+        try:
+            db.eliminar_transaccion(id_a_eliminar)
+        except Exception as e:
+            logger.error(f"Error al eliminar: {e}")
+        return False, None
+
+    return False, None
+
+
+# ── 10. Alerta tras eliminación ───────────────────────────────────────────────
+
+@app.callback(
+    Output("alerta-tabla", "children"),
+    Output("alerta-tabla", "is_open"),
+    Output("alerta-tabla", "color"),
+    Input("btn-confirmar-eliminar", "n_clicks"),
+    State("store-id-a-eliminar", "data"),
+    prevent_initial_call=True,
+)
+def alerta_eliminacion(n, id_tx):
+    if n and id_tx:
+        return f"✅ Transacción {id_tx} eliminada.", True, "success"
+    return "", False, "success"
+
+
+# ── 11. Gráfico Ingresos vs. Egresos ─────────────────────────────────────────
+
+@app.callback(
+    Output("grafico-ing-vs-egr", "figure"),
+    Input("store-transacciones", "data"),
+)
+def actualizar_grafico_mensual(txs):
+    fig = go.Figure()
+    fig.update_layout(_layout_base("Sin datos de transacciones"))
+
+    if not txs:
+        return fig
+
+    try:
+        df = pd.DataFrame(txs)
+        if df.empty or "Fecha" not in df.columns:
+            return fig
+
+        df["Mes"] = pd.to_datetime(df["Fecha"], errors="coerce").dt.strftime("%b %Y")
+        df["Monto"] = pd.to_numeric(
+            df["Monto"].astype(str).str.replace(",", ""), errors="coerce"
+        ).fillna(0)
+
+        pivot = df[df["Tipo"].isin(["Ingreso", "Egreso"])].groupby(
+            ["Mes", "Tipo"]
+        )["Monto"].sum().reset_index()
+
+        if pivot.empty:
+            return fig
+
+        # Ordenar meses cronológicamente
+        pivot["Fecha_sort"] = pd.to_datetime(pivot["Mes"], format="%b %Y", errors="coerce")
+        pivot = pivot.sort_values("Fecha_sort")
+        meses = pivot["Fecha_sort"].dt.strftime("%b %Y").unique()
+
+        fig = go.Figure()
+        colores_bar = {"Ingreso": "#2ecc71", "Egreso": "#e74c3c"}
+
+        for tipo in ["Ingreso", "Egreso"]:
+            df_tipo = pivot[pivot["Tipo"] == tipo]
+            fig.add_trace(go.Bar(
+                x=df_tipo["Mes"],
+                y=df_tipo["Monto"],
+                name=tipo,
+                marker_color=colores_bar[tipo],
+                text=df_tipo["Monto"].apply(lambda x: f"${x:,.0f}"),
+                textposition="auto",
+            ))
+
+        fig.update_layout(
+            **_layout_base(),
+            barmode="group",
+            xaxis_title="Mes",
+            yaxis_title="Monto (RD$)",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        )
+        return fig
+    except Exception as e:
+        logger.error(f"Error en gráfico mensual: {e}")
+        return fig
+
+
+# ── 12. Gráfico Donut ─────────────────────────────────────────────────────────
+
+@app.callback(
+    Output("grafico-donut", "figure"),
+    Input("store-transacciones", "data"),
+)
+def actualizar_donut(txs):
+    fig = go.Figure()
+    fig.update_layout(_layout_base("Sin egresos este mes"))
+
+    if not txs:
+        return fig
+
+    try:
+        df = pd.DataFrame(txs)
+        mes_str = datetime.now().strftime("%Y-%m")
+        df["Monto"] = pd.to_numeric(
+            df["Monto"].astype(str).str.replace(",", ""), errors="coerce"
+        ).fillna(0)
+        mask = (
+            df["Fecha"].astype(str).str.startswith(mes_str) &
+            (df["Tipo"] == "Egreso")
+        )
+        df_mes = df[mask].groupby("Categoria")["Monto"].sum().reset_index()
+
+        if df_mes.empty:
+            return fig
+
+        fig = go.Figure(go.Pie(
+            labels=df_mes["Categoria"],
+            values=df_mes["Monto"],
+            hole=0.55,
+            marker=dict(colors=PLOTLY_COLORS),
+            textinfo="label+percent",
+            hovertemplate="<b>%{label}</b><br>RD$ %{value:,.2f}<br>%{percent}<extra></extra>",
+        ))
+        fig.update_layout(
+            **_layout_base(),
+            annotations=[dict(
+                text=f"<b>{datetime.now().strftime('%b %Y')}</b>",
+                x=0.5, y=0.5, font_size=14,
+                showarrow=False, font_color="#2c3e50"
+            )],
+            showlegend=True,
+            legend=dict(orientation="h", yanchor="bottom", y=-0.3),
+        )
+        return fig
+    except Exception as e:
+        logger.error(f"Error en donut: {e}")
+        return fig
+
+
+# ── 13. Tabla de presupuesto (Semáforo) ───────────────────────────────────────
+
+@app.callback(
+    Output("tabla-presupuesto-semaforo", "children"),
+    Input("store-transacciones", "data"),
+    Input("store-presupuesto-crudo", "data"),
+    Input("store-rango-fechas", "data")
+)
+def actualizar_semaforo_local(txs_data, presup_data, rango):
+    # AQUÍ ESTÁ LA CORRECCIÓN: Usar 'is None' en lugar de 'not'
+    if txs_data is None or presup_data is None:
+        return dbc.Alert("⏳ Descargando datos maestros desde Google Sheets...", color="info")
+        
+    try:
+        # CONVERSIÓN SEGURA: Si el componente de rango está vacío, calculamos el mes actual
+        if not rango or "inicio" not in rango:
+            hoy = datetime.now()
+            inicio = hoy.replace(day=1).strftime("%Y-%m-%d")
+            mes_sig, anio_sig = (hoy.month % 12) + 1, hoy.year + (1 if hoy.month == 12 else 0)
+            fin = (datetime(anio_sig, mes_sig, 1) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        else:
+            inicio = rango["inicio"]
+            fin = rango["fin"]
+
+        # Convertir a DataFrames
+        df_tx = pd.DataFrame(txs_data) if txs_data else pd.DataFrame(columns=["Fecha", "Tipo", "Categoria", "Monto"])
+        df_presup = pd.DataFrame(presup_data) if presup_data else pd.DataFrame(columns=["Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"])
+        
+        # Filtrar Transacciones localmente
+        if "Fecha" in df_tx.columns and not df_tx.empty:
+            df_tx = df_tx[(df_tx["Fecha"] >= inicio) & (df_tx["Fecha"] <= fin)]
+            
+        # Filtrar Presupuestos localmente
+        if "Mes_Anio" in df_presup.columns and not df_presup.empty:
+            df_presup["Fecha_Filtro"] = pd.to_datetime(df_presup["Mes_Anio"], format="%m-%Y", errors="coerce")
+            dt_inicio = pd.to_datetime(inicio)
+            dt_fin = pd.to_datetime(fin)
+            
+            mask = (df_presup["Fecha_Filtro"].dt.to_period("M") >= dt_inicio.to_period("M")) & \
+                   (df_presup["Fecha_Filtro"].dt.to_period("M") <= dt_fin.to_period("M"))
+            df_presup = df_presup[mask]
+
+        # Calcular cruces
+        df_resultado = db.calcular_presupuesto_vs_real(df_tx, df_presup)
+        
+        if df_resultado.empty:
+            return dbc.Alert("📅 No hay configuración de presupuesto registrada para el período seleccionado.", color="warning")
+            
+        # Generar filas visuales
+        filas = generar_filas_presupuesto(df_resultado)
+        
+        return dbc.Table(
+            [
+                html.Thead(html.Tr([
+                    html.Th("Categoría"), html.Th("Presupuesto"), html.Th("Gastado"), 
+                    html.Th("Diferencia"), html.Th("Tope (%)"), html.Th("Gasto vs Ingreso (%)"), html.Th("Semáforo"),
+                ]), className="table-dark text-center align-middle"),
+                html.Tbody(filas),
+            ], responsive=True, striped=True, hover=True, size="sm"
+        )
+    except Exception as e:
+        logger.error(f"Error calculando semáforo en memoria: {e}")
+        return dbc.Alert(f"❌ Error al procesar semáforo: {str(e)}", color="danger")
+
+# ── 14. Tabla patrimonial ─────────────────────────────────────────────────────
+
+@app.callback(
+    Output("tabla-patrimonio", "children"),
+    Output("tabla-pasivos", "children"),
+    Input("store-balances", "data"),
+)
+def actualizar_patrimonio(balances):
+    if not balances or "balances" not in balances:
+        return dbc.Alert("Sin datos", color="secondary"), dbc.Alert("Sin datos", color="secondary")
+
+    activos  = []
+    pasivos  = []
+
+    for nombre, info in balances["balances"].items():
+        tipo    = info.get("tipo", "")
+        balance = info.get("balance", 0)
+        row     = html.Tr([
+            html.Td(nombre, className="fw-semibold"),
+            html.Td(tipo, className="text-muted small"),
+            html.Td(
+                f"RD$ {abs(balance):,.2f}",
+                style={"color": "#27ae60" if balance >= 0 else "#e74c3c"}
+            ),
+        ])
+        if tipo in ["Tarjeta de Crédito", "Préstamo"]:
+            pasivos.append(row)
+        else:
+            activos.append(row)
+
+    def make_table(rows, empty_msg):
+        if not rows:
+            return dbc.Alert(empty_msg, color="info")
+        return dbc.Table(
+            [
+                html.Thead(html.Tr([html.Th("Cuenta"), html.Th("Tipo"), html.Th("Balance")])),
+                html.Tbody(rows),
+            ],
+            responsive=True, striped=True, size="sm",
+        )
+
+    return (
+        make_table(activos, "No hay activos registrados."),
+        make_table(pasivos, "No hay pasivos registrados. ¡Excelente! 🎉"),
+    )
+
+
+
+@app.callback(
+    Output("alerta-presupuesto", "is_open"),
+    Output("alerta-presupuesto", "children"),
+    Output("alerta-presupuesto", "color"),
+    Output("intervalo-refresh", "n_intervals", allow_duplicate=True), # NUEVO: Disparador de refresh
+    Input("btn-guardar-presupuesto", "n_clicks"),
+    State("inp-pres-cat", "value"),
+    State("inp-pres-monto", "value"),
+    State("inp-pres-porc", "value"),
+    State("intervalo-refresh", "n_intervals"), # NUEVO: Leer estado de intervalos
+    prevent_initial_call=True
+)
+def guardar_presupuesto(n_clicks, cat, monto, porc, n_intervals):
+    if not cat or monto is None:
+        return True, "Debes seleccionar una categoría e ingresar un monto.", "warning", no_update
+    
+    porc = float(porc) if porc else 0.0
+    mes_actual = datetime.now().strftime("%m-%Y")
+    
+    exito = db.upsert_presupuesto(mes_actual, cat, float(monto), porc)
+    if exito:
+        # Aquí sumamos 1 a n_intervals para forzar la recarga global de tablas y gráficos
+        return True, f"Presupuesto de {cat} actualizado a RD${monto} (Tope: {porc}%).", "success", n_intervals + 1
+    
+    return True, "Error al guardar el presupuesto en la base de datos.", "danger", no_update
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                          HELPERS PLOTLY                                   ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+def _layout_base(title: str = "") -> dict:
+    """Layout base para todos los gráficos Plotly."""
+    return dict(
+        title=title,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="Nunito, sans-serif", size=12, color="#2c3e50"),
+        margin=dict(l=10, r=10, t=30, b=10),
+        height=320,
+        xaxis=dict(showgrid=False),
+        yaxis=dict(showgrid=True, gridcolor="#ecf0f1"),
+    )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                            ENTRY POINT                                    ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+if __name__ == "__main__":
+    logger.info("Inicializando hojas de Google Sheets...")
+    db.initialize_sheets()
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 8050)),
+        debug=os.environ.get("DEBUG", "False").lower() == "true",
+    )
