@@ -104,12 +104,20 @@ class GoogleSheetsDB:
 
     # ── Conexión ─────────────────────────────────────────────────────────────
 
-    def _connect(self) -> bool:
+   def _connect(self) -> bool:
         """Establece la conexión con Google Sheets. Retorna True si exitoso."""
         try:
-            creds = Credentials.from_service_account_file(
-                self.credentials_path, scopes=SCOPES
-            )
+            # 1. Intentamos usar primero la variable segura de Render si existe
+            creds_json_string = os.environ.get("GOOGLE_CREDENTIALS_JSON")
+            
+            if creds_json_string:
+                # Entorno de Producción (Render)
+                creds_dict = json.loads(creds_json_string)
+                creds = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
+            else:
+                # Entorno Local (Tu computadora)
+                creds = Credentials.from_service_account_file(self.credentials_path, scopes=SCOPES)
+
             self._client = gspread.authorize(creds)
             self._spreadsheet = self._client.open_by_key(SPREADSHEET_ID)
             logger.info(f"Conectado a Google Sheets: '{self._spreadsheet.title}'")
