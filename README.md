@@ -37,7 +37,7 @@ finanzas_pareja/
    |------|----------|
    | `Transacciones` | ID_Tx, Fecha, Responsable, Tipo, Categoria, Subcategoria, Cuenta_Origen, Detalle, Monto |
    | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial |
-   | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado |
+   | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
 
 2. **Crear un proyecto en Google Cloud Console** → https://console.cloud.google.com
 
@@ -64,6 +64,13 @@ cp .env.example .env
 # Editar .env con tu SPREADSHEET_ID real
 ```
 
+| Variable | Uso |
+|----------|-----|
+| `SPREADSHEET_ID` | **Obligatoria.** ID del documento de Google Sheets |
+| `GOOGLE_CREDENTIALS_PATH` | Ruta del JSON local (por defecto `credentials/service_account.json`) |
+| `GOOGLE_CREDENTIALS_JSON` | Contenido completo del JSON, para producción (Render). Tiene prioridad sobre el archivo |
+| `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
+
 ### 3. Datos Iniciales Recomendados (Hoja: Cuentas_y_Tarjetas)
 
 | Nombre_Cuenta | Tipo_Cuenta | Balance_Inicial |
@@ -76,13 +83,17 @@ cp .env.example .env
 
 ### 4. Presupuesto Inicial (Hoja: Presupuesto_Mensual)
 
-| Mes_Anio | Categoria | Presupuesto_Asignado |
-|----------|-----------|----------------------|
-| 06-2026 | Hogar | 25000 |
-| 06-2026 | Alimentación | 15000 |
-| 06-2026 | Transporte | 8000 |
-| 06-2026 | Entretenimiento | 5000 |
-| 06-2026 | Extras | 5000 |
+| Mes_Anio | Categoria | Presupuesto_Asignado | Porcentaje_Tope |
+|----------|-----------|----------------------|-----------------|
+| 06-2026 | Hogar | 25000 | 0 |
+| 06-2026 | Alimentación | 15000 | 20 |
+| 06-2026 | Transporte | 8000 | 0 |
+| 06-2026 | Entretenimiento | 5000 | 0 |
+| 06-2026 | Extras | 5000 | 0 |
+
+`Porcentaje_Tope` es opcional (0 = sin tope). Si es mayor que 0, el semáforo se
+calcula sobre el **% de los ingresos** del período en vez de sobre el importe
+presupuestado.
 
 ---
 
@@ -134,10 +145,19 @@ docker-compose down
 ## 💡 Lógica Financiera
 
 ### Tarjetas de Crédito (TC)
-| Operación | Tipo | Cuenta_Origen | Efecto |
-|-----------|------|---------------|--------|
-| Compra con TC | Egreso | TC Qik | Aumenta deuda TC |
-| Pago a TC desde banco | Transferencia | Ahorros Banreservas | Reduce banco, reduce deuda TC |
+| Operación | Tipo | Cuenta_Origen | Subcategoría | Efecto |
+|-----------|------|---------------|--------------|--------|
+| Compra con TC | Egreso | TC Qik | — | Aumenta deuda TC |
+| Pago a TC desde banco | Transferencia | Ahorros Banreservas | `TC Qik` | Reduce banco, reduce deuda TC |
+| Depósito a ahorro | Transferencia | Ahorros Banreservas | `Fondo Emergencia` | Reduce banco, aumenta el fondo |
+
+> **Importante — cuenta destino.** En las transferencias, escribe en
+> **Subcategoría** el nombre *exacto* de la cuenta que recibe el dinero. Sin ese
+> dato solo se descuenta de la cuenta de origen y el saldo destino no se
+> actualiza (un pago a la tarjeta no bajaría la deuda).
+>
+> Si prefieres una columna dedicada, añade `Cuenta_Destino` a la hoja
+> `Transacciones`: tiene prioridad sobre `Subcategoría`.
 
 ### Semáforo de Presupuesto
 | Color | Condición |
@@ -152,13 +172,24 @@ docker-compose down
 
 | Módulo | Descripción |
 |--------|-------------|
+| Filtro de Período | Mes / trimestre / año / histórico. Afecta a gráficos, semáforo y gasto del período |
 | KPI Cards | Balance disponible, deuda TC, total ahorrado, % presupuesto |
 | Formulario | Registro rápido de transacciones (optimizado móvil) |
 | Historial | Tabla con filtros, edición y eliminación en línea |
-| Barras Ingresos/Egresos | Comparación mes a mes |
-| Donut de Gastos | Desglose por categoría del mes actual |
+| Barras Ingresos/Egresos | Comparación mes a mes dentro del período |
+| Donut de Gastos | Desglose por categoría del período seleccionado |
 | Semáforo Presupuesto | Progreso vs. límite por categoría |
 | Patrimonio | Activos y pasivos con saldos actualizados |
+
+### Alcance del filtro de período
+
+| Sigue al filtro | Siempre estado actual |
+|-----------------|-----------------------|
+| Gráfico Ingresos/Egresos, donut de gastos, semáforo de presupuesto, KPI "Presupuesto Consumido" | KPIs de saldo (disponible, deuda TC, total ahorrado) y tablas de Patrimonio y Pasivos |
+
+Los saldos son una foto del estado actual de las cuentas: no cambian porque
+mires el trimestre en vez del mes. El gasto y el presupuesto sí son magnitudes
+de flujo y se recortan al período elegido.
 
 ---
 

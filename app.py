@@ -96,7 +96,12 @@ def crear_filtro_tiempo() -> dbc.Card:
                         value="mes_actual",
                     )
                 ], xs=12, md=4),
-            ], align="center")
+            ], align="center"),
+            html.Small(
+                "Afecta a los gráficos, al semáforo y al gasto del período. "
+                "Los saldos de cuentas y el patrimonio siempre muestran el estado actual.",
+                className="text-muted d-block mt-2",
+            ),
         ])
     ], className="shadow-sm mb-4")
 
@@ -118,6 +123,70 @@ def obtener_fechas_filtro(periodo: str):
         inicio, fin = "2000-01-01", "2099-12-31"
     return inicio, fin
 
+
+# ── Filtro de período: helpers compartidos ───────────────────────────────────
+# Los usan los KPIs, los dos gráficos y el semáforo, para que todo el dashboard
+# recorte los datos exactamente igual.
+
+ETIQUETAS_PERIODO = {
+    "mes_actual":       "Mes Actual",
+    "trimestre_actual": "Trimestre Actual",
+    "anio_actual":      "Año Actual",
+    "todo":             "Todo el Historial",
+}
+
+
+def rango_o_defecto(rango: dict):
+    """(inicio, fin) del período elegido; si aún no hay selección, el mes actual."""
+    if rango and rango.get("inicio") and rango.get("fin"):
+        return rango["inicio"], rango["fin"]
+    return obtener_fechas_filtro("mes_actual")
+
+
+def etiqueta_periodo(rango: dict) -> str:
+    """Nombre legible del período, para los títulos de las tarjetas."""
+    periodo = (rango or {}).get("periodo") or "mes_actual"
+    return ETIQUETAS_PERIODO.get(periodo, ETIQUETAS_PERIODO["mes_actual"])
+
+
+def etiqueta_periodo_corta(rango: dict) -> str:
+    """Versión compacta del período, para el centro del donut."""
+    hoy = datetime.now()
+    periodo = (rango or {}).get("periodo") or "mes_actual"
+    if periodo == "trimestre_actual":
+        return f"T{(hoy.month - 1) // 3 + 1} {hoy.year}"
+    if periodo == "anio_actual":
+        return str(hoy.year)
+    if periodo == "todo":
+        return "Histórico"
+    return hoy.strftime("%b %Y")
+
+
+def df_tx_periodo(txs_data, rango) -> pd.DataFrame:
+    """Transacciones del store acotadas al período seleccionado."""
+    df = pd.DataFrame(txs_data or [])
+    if df.empty or "Fecha" not in df.columns:
+        return df
+    inicio, fin = rango_o_defecto(rango)
+    # astype(str) evita el TypeError al comparar un NaN (fecha ilegible) con texto.
+    fechas = df["Fecha"].astype(str)
+    df = df[(fechas >= inicio) & (fechas <= fin)].copy()
+    if "Monto" in df.columns:
+        df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0.0)
+    return df
+
+
+def df_presup_periodo(presup_data, rango) -> pd.DataFrame:
+    """Líneas de presupuesto cuyo Mes_Anio cae dentro del período seleccionado."""
+    df = pd.DataFrame(presup_data or [])
+    if df.empty or "Mes_Anio" not in df.columns:
+        return df
+    inicio, fin = rango_o_defecto(rango)
+    meses = pd.to_datetime(df["Mes_Anio"], format="%m-%Y", errors="coerce").dt.to_period("M")
+    mask = ((meses >= pd.to_datetime(inicio).to_period("M")) &
+            (meses <= pd.to_datetime(fin).to_period("M")))
+    return df[mask.fillna(False)].copy()
+
 def kpi_card(titulo: str, valor: str, subtitulo: str, icono: str, color: str) -> dbc.Card:
     """Genera una tarjeta KPI con ícono y valor principal."""
     return dbc.Card(
@@ -134,6 +203,9 @@ def kpi_card(titulo: str, valor: str, subtitulo: str, icono: str, color: str) ->
             ], className="d-flex align-items-center gap-3"),
         ]),
         className="shadow-sm h-100 kpi-card",
+        # Propiedad CSS personalizada: styles.css la usa para el borde lateral
+        # y el tinte del círculo del icono, sin duplicar la paleta.
+        style={"--kpi-color": color},
     )
 
 
@@ -453,7 +525,8 @@ def crear_seccion_graficos() -> html.Div:
                 dbc.Card([
                     dbc.CardHeader([
                         html.I(className="fas fa-chart-bar me-2"),
-                        "Ingresos vs. Egresos por Mes"
+                        "Ingresos vs. Egresos por Mes ",
+                        html.Span(id="periodo-barras", className="text-muted fw-normal"),
                     ]),
                     dbc.CardBody([
                         dcc.Graph(id="grafico-ing-vs-egr", config={"displayModeBar": False}),
@@ -466,7 +539,8 @@ def crear_seccion_graficos() -> html.Div:
                 dbc.Card([
                     dbc.CardHeader([
                         html.I(className="fas fa-chart-pie me-2"),
-                        "Gastos por Categoría (Mes Actual)"
+                        "Gastos por Categoría ",
+                        html.Span(id="periodo-donut", className="text-muted fw-normal"),
                     ]),
                     dbc.CardBody([
                         dcc.Graph(id="grafico-donut", config={"displayModeBar": False}),
@@ -479,7 +553,8 @@ def crear_seccion_graficos() -> html.Div:
         dbc.Card([
             dbc.CardHeader([
                 html.I(className="fas fa-traffic-light me-2"),
-                "Presupuesto vs. Realidad — Semáforo Mensual"
+                "Presupuesto vs. Realidad — Semáforo ",
+                html.Span(id="periodo-semaforo", className="text-muted fw-normal"),
             ]),
             dbc.CardBody([
                 html.Div(id="tabla-presupuesto-semaforo"),
@@ -709,7 +784,7 @@ def cargar_datos(n_intervals, n_hist, n_glob):
         balances       = db.calcular_balances(df_tx=df_tx_completo, df_ctas=df_ctas)
 
         return (
-            df_tx_completo.head(500).to_dict("records"),
+            df_tx_completo.to_dict("records"),
             balances,
             df_ctas.to_dict("records"),
             df_presup.to_dict("records"),
@@ -725,51 +800,56 @@ def cargar_datos(n_intervals, n_hist, n_glob):
     Output("kpi-row", "children"),
     Input("store-balances", "data"),
     Input("store-presupuesto-crudo", "data"),
+    Input("store-transacciones", "data"),
+    Input("store-rango-fechas", "data"),
 )
-def actualizar_kpis(balances, presup_data):
+def actualizar_kpis(balances, presup_data, txs_data, rango):
     balances = balances or {}
 
+    # Saldos: son una foto del estado ACTUAL de las cuentas, así que no
+    # dependen del filtro (el saldo del banco no cambia porque mires el
+    # trimestre en vez del mes).
     disponible    = balances.get("disponible", 0)
     deuda_tc      = balances.get("deuda_tc", 0)
     total_ahorro  = balances.get("total_ahorro", 0)
-    gasto_mes     = balances.get("gasto_mes", 0)
 
-    # % de presupuesto consumido. Se calcula sobre el presupuesto que ya está
-    # en el store: volver a pedirlo a Google Sheets en cada refresco gastaba
-    # cuota de la API y podía mostrar datos distintos a los del semáforo.
-    total_presup = 0.0
+    # Gasto y presupuesto sí son magnitudes de flujo: se acotan al período.
+    # Ambos salen de los stores ya descargados, así que el filtro no provoca
+    # ninguna llamada extra a Google Sheets.
+    etiqueta = etiqueta_periodo(rango)
+    gasto_periodo, total_presup = 0.0, 0.0
     try:
-        if presup_data:
-            df_pres = pd.DataFrame(presup_data)
-            mes_actual = datetime.now().strftime("%m-%Y")
-            if {"Mes_Anio", "Presupuesto_Asignado"}.issubset(df_pres.columns):
-                df_mes = df_pres[df_pres["Mes_Anio"].astype(str) == mes_actual]
-                total_presup = float(pd.to_numeric(
-                    df_mes["Presupuesto_Asignado"], errors="coerce").fillna(0).sum())
-    except Exception:
-        logger.exception("No se pudo calcular el presupuesto del mes para los KPIs")
-        total_presup = 0.0
+        df_tx = df_tx_periodo(txs_data, rango)
+        if not df_tx.empty and {"Tipo", "Monto"}.issubset(df_tx.columns):
+            gasto_periodo = float(df_tx.loc[df_tx["Tipo"] == "Egreso", "Monto"].sum())
 
-    pct_presup = round(gasto_mes / total_presup * 100, 1) if total_presup > 0 else 0
+        df_pres = df_presup_periodo(presup_data, rango)
+        if not df_pres.empty and "Presupuesto_Asignado" in df_pres.columns:
+            total_presup = float(pd.to_numeric(
+                df_pres["Presupuesto_Asignado"], errors="coerce").fillna(0).sum())
+    except Exception:
+        logger.exception("No se pudieron calcular los KPIs del período")
+
+    pct_presup = round(gasto_periodo / total_presup * 100, 1) if total_presup > 0 else 0
 
     def fmt(v): return f"RD$ {v:,.2f}"
 
     cards = [
         dbc.Col(kpi_card(
             "Disponible en Cuentas", fmt(disponible),
-            "Balance en cuentas de ahorro", "fa-wallet", "#2ecc71"
+            "Saldo actual en cuentas de ahorro", "fa-wallet", "#2ecc71"
         ), xs=12, sm=6, xl=3),
         dbc.Col(kpi_card(
             "Deuda Total TC", fmt(deuda_tc),
-            "Saldo en tarjetas de crédito", "fa-credit-card", "#e74c3c"
+            "Saldo actual en tarjetas de crédito", "fa-credit-card", "#e74c3c"
         ), xs=12, sm=6, xl=3),
         dbc.Col(kpi_card(
             "Total Ahorrado", fmt(total_ahorro),
-            "Ahorros + Fondos de inversión", "fa-piggy-bank", "#3498db"
+            "Saldo actual: ahorros + inversión", "fa-piggy-bank", "#3498db"
         ), xs=12, sm=6, xl=3),
         dbc.Col(kpi_card(
             "Presupuesto Consumido", f"{pct_presup}%",
-            f"Gasto mes: {fmt(gasto_mes)}", "fa-chart-line",
+            f"{etiqueta} · Gasto: {fmt(gasto_periodo)}", "fa-chart-line",
             "#f39c12" if pct_presup < 80 else "#e74c3c"
         ), xs=12, sm=6, xl=3),
     ]
@@ -1084,20 +1164,19 @@ def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, selected_rows, data,
 @app.callback(
     Output("grafico-ing-vs-egr", "figure"),
     Input("store-transacciones", "data"),
+    Input("store-rango-fechas", "data"),
 )
-def actualizar_grafico_mensual(txs):
+def actualizar_grafico_mensual(txs, rango):
     fig = go.Figure()
-    fig.update_layout(_layout_base("Sin datos de transacciones"))
+    fig.update_layout(_layout_base("Sin datos en el período seleccionado"))
 
     if not txs:
         return fig
 
     try:
-        df = pd.DataFrame(txs)
+        df = df_tx_periodo(txs, rango)
         if df.empty or not {"Fecha", "Tipo", "Monto"}.issubset(df.columns):
             return fig
-
-        df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0)
 
         # Se agrupa por periodo real en vez de por la etiqueta "%b %Y". El
         # código anterior ordenaba volviendo a parsear esa etiqueta, algo que
@@ -1150,26 +1229,23 @@ def actualizar_grafico_mensual(txs):
 @app.callback(
     Output("grafico-donut", "figure"),
     Input("store-transacciones", "data"),
+    Input("store-rango-fechas", "data"),
 )
-def actualizar_donut(txs):
+def actualizar_donut(txs, rango):
     fig = go.Figure()
-    fig.update_layout(_layout_base("Sin egresos este mes"))
+    fig.update_layout(_layout_base("Sin egresos en el período seleccionado"))
 
     if not txs:
         return fig
 
     try:
-        df = pd.DataFrame(txs)
-        if df.empty or not {"Fecha", "Tipo", "Monto", "Categoria"}.issubset(df.columns):
+        # Antes estaba fijo al mes en curso e ignoraba el filtro del dashboard.
+        df = df_tx_periodo(txs, rango)
+        if df.empty or not {"Tipo", "Monto", "Categoria"}.issubset(df.columns):
             return fig
 
-        mes_str = datetime.now().strftime("%Y-%m")
-        df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0)
-        mask = (
-            df["Fecha"].astype(str).str.startswith(mes_str) &
-            (df["Tipo"] == "Egreso")
-        )
-        df_mes = df[mask].groupby("Categoria")["Monto"].sum().reset_index()
+        df_mes = (df[df["Tipo"] == "Egreso"]
+                  .groupby("Categoria")["Monto"].sum().reset_index())
 
         if df_mes.empty:
             return fig
@@ -1185,7 +1261,7 @@ def actualizar_donut(txs):
         fig.update_layout(
             **_layout_base(),
             annotations=[dict(
-                text=f"<b>{datetime.now().strftime('%b %Y')}</b>",
+                text=f"<b>{etiqueta_periodo_corta(rango)}</b>",
                 x=0.5, y=0.5, font_size=14,
                 showarrow=False, font_color="#2c3e50"
             )],
@@ -1212,35 +1288,10 @@ def actualizar_semaforo_local(txs_data, presup_data, rango):
         return dbc.Alert("⏳ Descargando datos maestros desde Google Sheets...", color="info")
         
     try:
-        # CONVERSIÓN SEGURA: Si el componente de rango está vacío, calculamos el mes actual
-        if not rango or "inicio" not in rango:
-            hoy = datetime.now()
-            inicio = hoy.replace(day=1).strftime("%Y-%m-%d")
-            mes_sig, anio_sig = (hoy.month % 12) + 1, hoy.year + (1 if hoy.month == 12 else 0)
-            fin = (datetime(anio_sig, mes_sig, 1) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-        else:
-            inicio = rango["inicio"]
-            fin = rango["fin"]
-
-        # Convertir a DataFrames
-        df_tx = pd.DataFrame(txs_data) if txs_data else pd.DataFrame(columns=["Fecha", "Tipo", "Categoria", "Monto"])
-        df_presup = pd.DataFrame(presup_data) if presup_data else pd.DataFrame(columns=["Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"])
-        
-        # Filtrar Transacciones localmente. astype(str) evita el TypeError que
-        # provoca comparar un NaN (fecha ilegible) contra una cadena.
-        if "Fecha" in df_tx.columns and not df_tx.empty:
-            fechas = df_tx["Fecha"].astype(str)
-            df_tx = df_tx[(fechas >= inicio) & (fechas <= fin)]
-            
-        # Filtrar Presupuestos localmente
-        if "Mes_Anio" in df_presup.columns and not df_presup.empty:
-            df_presup["Fecha_Filtro"] = pd.to_datetime(df_presup["Mes_Anio"], format="%m-%Y", errors="coerce")
-            dt_inicio = pd.to_datetime(inicio)
-            dt_fin = pd.to_datetime(fin)
-            
-            mask = (df_presup["Fecha_Filtro"].dt.to_period("M") >= dt_inicio.to_period("M")) & \
-                   (df_presup["Fecha_Filtro"].dt.to_period("M") <= dt_fin.to_period("M"))
-            df_presup = df_presup[mask]
+        # Mismos helpers que usan los KPIs y los gráficos, para que todo el
+        # dashboard recorte los datos exactamente igual.
+        df_tx = df_tx_periodo(txs_data, rango)
+        df_presup = df_presup_periodo(presup_data, rango)
 
         # Calcular cruces
         df_resultado = db.calcular_presupuesto_vs_real(df_tx, df_presup)
@@ -1263,6 +1314,19 @@ def actualizar_semaforo_local(txs_data, presup_data, rango):
     except Exception as e:
         logger.error(f"Error calculando semáforo en memoria: {e}")
         return dbc.Alert(f"❌ Error al procesar semáforo: {str(e)}", color="danger")
+
+# ── 13b. Período activo en los títulos de las tarjetas ───────────────────────
+
+@app.callback(
+    Output("periodo-barras", "children"),
+    Output("periodo-donut", "children"),
+    Output("periodo-semaforo", "children"),
+    Input("store-rango-fechas", "data"),
+)
+def actualizar_titulos_periodo(rango):
+    texto = f"· {etiqueta_periodo(rango)}"
+    return texto, texto, texto
+
 
 # ── 14. Tabla patrimonial ─────────────────────────────────────────────────────
 
