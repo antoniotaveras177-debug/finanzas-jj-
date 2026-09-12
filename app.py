@@ -10,9 +10,9 @@ from datetime import datetime
 
 import dash
 from dash import dcc, html, Input, Output, State, callback_context, no_update, dash_table
+from dash.dash_table.Format import Format, Group, Scheme
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
-import plotly.express as px
 import pandas as pd
 
 from database import db
@@ -39,6 +39,10 @@ COLORES = {
     "azul":     "#2c3e50",
     "gris":     "#95a5a6",
 }
+
+# Textos del botón principal del formulario (alta vs. edición)
+BTN_GUARDAR_TXT    = [html.I(className="fas fa-save me-2"), "Guardar Transacción"]
+BTN_ACTUALIZAR_TXT = [html.I(className="fas fa-sync-alt me-2"), "Actualizar Transacción"]
 
 # Paleta Plotly personalizada
 PLOTLY_COLORS = [
@@ -242,7 +246,10 @@ def crear_formulario() -> dbc.Card:
                     dbc.Label("🏦 Cuenta / Tarjeta", html_for="inp-cuenta"),
                     dbc.Select(
                         id="inp-cuenta",
-                        options=[{"label": c, "value": c} for c in db.get_cuentas()["Nombre_Cuenta"].unique()] if not db.get_cuentas().empty else [],
+                        # Las opciones las rellena el callback `actualizar_cuentas`
+                        # desde el store. Antes se llamaba dos veces a la API de
+                        # Google Sheets al importar el módulo.
+                        options=[],
                         className="mb-3",
                     ),
                 ], xs=12, sm=6),
@@ -293,7 +300,7 @@ def crear_formulario() -> dbc.Card:
             dbc.Row([
                 dbc.Col([
                     dbc.Button(
-                        [html.I(className="fas fa-save me-2"), "Guardar Transacción"],
+                        BTN_GUARDAR_TXT,
                         id="btn-guardar",
                         color="success",
                         size="lg",
@@ -371,7 +378,12 @@ def crear_tabla_historial() -> dbc.Card:
                     {"name": "Subcategoría", "id": "Subcategoria", "deletable": False},
                     {"name": "Cuenta",       "id": "Cuenta_Origen","deletable": False},
                     {"name": "Detalle",      "id": "Detalle",      "deletable": False},
-                    {"name": "Monto (RD$)",  "id": "Monto",        "deletable": False},
+                    # numeric + format: si el monto se guarda como texto con
+                    # separador de miles, la columna se ordena alfabéticamente
+                    # ("9.00" quedaría por encima de "1,000.00").
+                    {"name": "Monto (RD$)",  "id": "Monto",        "deletable": False,
+                     "type": "numeric",
+                     "format": Format(group=Group.yes, precision=2, scheme=Scheme.fixed)},
                 ],
                 data=[],
                 page_size=15,
@@ -433,8 +445,8 @@ def crear_tabla_historial() -> dbc.Card:
 
 def crear_seccion_graficos() -> html.Div:
     return html.Div([
-        html.H5(
-        ),
+        html.H5([html.I(className="fas fa-chart-area me-2"), "ANÁLISIS Y PRESUPUESTO"],
+                className="text-primary fw-bold mb-3"),
         dbc.Row([
             # Gráfico barras apiladas
             dbc.Col([
@@ -578,7 +590,8 @@ app.layout = dbc.Container([
     dcc.Store(id="store-balances"),
     dcc.Store(id="store-cuentas"),
     dcc.Store(id="store-rango-fechas"),
-    dcc.Store(id="store-presupuesto-crudo"), 
+    dcc.Store(id="store-presupuesto-crudo"),
+    dcc.Store(id="store-categoria-edicion"),
     crear_navbar(),
 
     crear_filtro_tiempo(), # NUEVO
@@ -617,6 +630,14 @@ app.layout = dbc.Container([
                         html.Li("Depósito ahorro → Tipo: Transferencia"),
                         html.Li("Retiro → Tipo: Egreso desde cuenta de ahorro"),
                     ], className="small"),
+                    html.Hr(),
+                    html.P("↔️ Transferencias:", className="fw-bold mb-1"),
+                    html.P(
+                        "Escribe en Subcategoría el nombre EXACTO de la cuenta que "
+                        "recibe el dinero. Así el saldo destino se actualiza "
+                        "(un pago a la TC baja la deuda).",
+                        className="small text-muted",
+                    ),
                     html.Hr(),
                     html.P("📅 Tip:", className="fw-bold mb-1"),
                     html.P(
@@ -679,16 +700,19 @@ def cargar_datos(n_intervals, n_hist, n_glob):
     """Hace una ÚNICA llamada a la API y distribuye los datos en memoria."""
     try:
         logger.info("Solicitando datos maestros a Google Sheets...")
-        df_tx = db.get_transacciones()
-        balances = db.calcular_balances()
-        df_ctas = db.get_cuentas()
-        df_presup = db.get_presupuesto() # Carga completa una sola vez
-        
+        # Una sola lectura de cada hoja. Antes `calcular_balances()` volvía a
+        # pedir transacciones y cuentas por su cuenta (y las transacciones dos
+        # veces), gastando el cuádruple de cuota de la API en cada refresco.
+        df_tx_completo = db.get_transacciones(limit=None)
+        df_ctas        = db.get_cuentas()
+        df_presup      = db.get_presupuesto()
+        balances       = db.calcular_balances(df_tx=df_tx_completo, df_ctas=df_ctas)
+
         return (
-            df_tx.to_dict("records"), 
-            balances, 
+            df_tx_completo.head(500).to_dict("records"),
+            balances,
             df_ctas.to_dict("records"),
-            df_presup.to_dict("records")
+            df_presup.to_dict("records"),
         )
     except Exception as e:
         logger.error(f"Error crítico en carga masiva: {e}")
@@ -700,24 +724,33 @@ def cargar_datos(n_intervals, n_hist, n_glob):
 @app.callback(
     Output("kpi-row", "children"),
     Input("store-balances", "data"),
-    Input("store-transacciones", "data"),
+    Input("store-presupuesto-crudo", "data"),
 )
-def actualizar_kpis(balances, txs):
-    if not balances:
-        balances = {}
+def actualizar_kpis(balances, presup_data):
+    balances = balances or {}
 
     disponible    = balances.get("disponible", 0)
     deuda_tc      = balances.get("deuda_tc", 0)
     total_ahorro  = balances.get("total_ahorro", 0)
     gasto_mes     = balances.get("gasto_mes", 0)
 
-    # Calcular % presupuesto consumido
+    # % de presupuesto consumido. Se calcula sobre el presupuesto que ya está
+    # en el store: volver a pedirlo a Google Sheets en cada refresco gastaba
+    # cuota de la API y podía mostrar datos distintos a los del semáforo.
+    total_presup = 0.0
     try:
-        df_pres = db.get_presupuesto(datetime.now().strftime("%m-%Y"))
-        total_presup = df_pres["Presupuesto_Asignado"].sum() if not df_pres.empty else 0
-        pct_presup = round(gasto_mes / total_presup * 100, 1) if total_presup > 0 else 0
+        if presup_data:
+            df_pres = pd.DataFrame(presup_data)
+            mes_actual = datetime.now().strftime("%m-%Y")
+            if {"Mes_Anio", "Presupuesto_Asignado"}.issubset(df_pres.columns):
+                df_mes = df_pres[df_pres["Mes_Anio"].astype(str) == mes_actual]
+                total_presup = float(pd.to_numeric(
+                    df_mes["Presupuesto_Asignado"], errors="coerce").fillna(0).sum())
     except Exception:
-        pct_presup = 0
+        logger.exception("No se pudo calcular el presupuesto del mes para los KPIs")
+        total_presup = 0.0
+
+    pct_presup = round(gasto_mes / total_presup * 100, 1) if total_presup > 0 else 0
 
     def fmt(v): return f"RD$ {v:,.2f}"
 
@@ -749,15 +782,25 @@ def actualizar_kpis(balances, txs):
     Output("inp-categoria", "options"),
     Output("inp-categoria", "value"),
     Input("inp-tipo", "value"),
+    Input("store-categoria-edicion", "data"),
 )
-def actualizar_categorias(tipo):
+def actualizar_categorias(tipo, cat_edicion):
     # Si la app arranca sin tipo seleccionado, usamos Egreso por defecto
-    print("CAMBIO DE TIPO:", tipo)
-
     if not tipo:
         tipo = "Egreso"
 
-    cats = CATEGORIAS.get(tipo, [])
+    cats = list(CATEGORIAS.get(tipo, []))
+
+    # Al cargar una transacción para editar hay que respetar su categoría
+    # original: antes el cambio de "Tipo" la reseteaba siempre a la primera de
+    # la lista, de modo que al guardar se reclasificaba el movimiento sin avisar.
+    disparadores = [t["prop_id"] for t in (callback_context.triggered or [])]
+    if cat_edicion and any("store-categoria-edicion" in d for d in disparadores):
+        cat = cat_edicion.get("categoria")
+        if cat:
+            if cat not in cats:
+                cats.append(cat)  # categoría antigua que ya no está en la lista
+            return [{"label": c, "value": c} for c in cats], cat
 
     opts = [{"label": c, "value": c} for c in cats]
 
@@ -789,10 +832,17 @@ def filtrar_fechas_locales(periodo):
 # ── 5. Guardar transacción (Insertar o Actualizar) ────────────────────────────
 
 @app.callback(
+    # Este callback declaraba 4 salidas pero varias ramas devolvían 9 valores,
+    # de modo que cualquier error de validación rompía el guardado con un 500.
     Output("alerta-formulario", "children"),
     Output("alerta-formulario", "color"),
     Output("alerta-formulario", "is_open"),
     Output("intervalo-refresh", "n_intervals"),
+    Output("store-id-edicion", "data"),
+    Output("btn-guardar", "children"),
+    Output("inp-subcategoria", "value"),
+    Output("inp-detalle", "value"),
+    Output("inp-monto", "value"),
     Input("btn-guardar", "n_clicks"),
     State("inp-fecha", "value"),
     State("inp-responsable", "value"),
@@ -805,15 +855,14 @@ def filtrar_fechas_locales(periodo):
     State("store-id-edicion", "data"),
     State("intervalo-refresh", "n_intervals"),
     prevent_initial_call=True,
-    allow_duplicate=True,
 )
 def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
                         subcategoria, cuenta, detalle, monto,
                         id_edicion, n_intervals):
-    print("BOTON GUARDAR PRESIONADO")
+    sin_cambios = (no_update,) * 9
 
     if not n_clicks:
-        return no_update, no_update, False, no_update
+        return sin_cambios
 
     # Validaciones
     errores = []
@@ -822,11 +871,18 @@ def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
     if not tipo:         errores.append("Tipo requerido.")
     if not categoria:    errores.append("Categoría requerida.")
     if not cuenta:       errores.append("Cuenta/Tarjeta requerida.")
-    if monto is None or monto <= 0:
+    try:
+        monto_val = float(monto)
+    except (TypeError, ValueError):
+        monto_val = 0.0
+    if monto_val <= 0:
         errores.append("Monto debe ser mayor a 0.")
 
+    def error(msg):
+        return (msg, "danger", True) + (no_update,) * 6
+
     if errores:
-        return " | ".join(errores), "danger", True, no_update, id_edicion, no_update, no_update, no_update, no_update
+        return error(" | ".join(errores))
 
     datos = {
         "Fecha":        fecha,
@@ -836,25 +892,32 @@ def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
         "Subcategoria": subcategoria or "",
         "Cuenta_Origen": cuenta,
         "Detalle":      detalle or "",
-        "Monto":        monto,
+        "Monto":        monto_val,
     }
 
     try:
         if id_edicion:
-            print(datos)
             exito = db.actualizar_transaccion(id_edicion, datos)
-            msg = f"✅ Transacción {id_edicion} actualizada." if exito else "❌ Error al actualizar."
+            msg = (f"✅ Transacción {id_edicion} actualizada." if exito
+                   else "❌ Error al actualizar.")
         else:
             exito = db.insertar_transaccion(datos)
-            msg = "✅ Transacción guardada exitosamente." if exito else "❌ Error al guardar."
+            msg = ("✅ Transacción guardada exitosamente." if exito
+                   else "❌ Error al guardar.")
 
-        color  = "success" if exito else "danger"
-        btn_txt = [html.I(className="fas fa-save me-2"), "Guardar Transacción"]
-        return msg, color, True, n_intervals + 1
+        if not exito:
+            return error(msg)
+
+        # Al guardar con éxito se limpia el formulario y se sale del modo
+        # edición. Antes el ID de edición quedaba fijo, así que el siguiente
+        # "Guardar" sobrescribía la transacción recién editada en vez de crear
+        # una nueva.
+        return (msg, "success", True, (n_intervals or 0) + 1,
+                None, BTN_GUARDAR_TXT, "", "", None)
 
     except Exception as e:
-        logger.error(f"Error al guardar: {e}")
-        return f"❌ Error inesperado: {str(e)}", "danger", True, no_update, id_edicion, no_update, no_update, no_update, no_update
+        logger.exception("Error inesperado al guardar la transacción")
+        return error(f"❌ Error inesperado: {e}")
 
 
 # ── 6. Tabla de transacciones ─────────────────────────────────────────────────
@@ -873,17 +936,22 @@ def actualizar_tabla(txs, filtro_tipo, filtro_resp, busqueda):
     if df.empty:
         return []
 
-    if filtro_tipo:
+    if filtro_tipo and "Tipo" in df.columns:
         df = df[df["Tipo"] == filtro_tipo]
-    if filtro_resp:
+    if filtro_resp and "Responsable" in df.columns:
         df = df[df["Responsable"] == filtro_resp]
-    if busqueda:
-        mask = df.apply(lambda row: busqueda.lower() in row.to_string().lower(), axis=1)
+    if busqueda and busqueda.strip() and not df.empty:
+        texto = busqueda.strip().lower()
+        mask = df.astype(str).apply(
+            lambda col: col.str.lower().str.contains(texto, regex=False)
+        ).any(axis=1)
         df = df[mask]
 
-    # Formatear monto
+    # El monto se deja numérico y la DataTable aplica el formato. Antes se
+    # convertía a texto aquí, lo que rompía el orden de la columna y obligaba
+    # a volver a parsearlo al editar.
     if "Monto" in df.columns:
-        df["Monto"] = df["Monto"].apply(lambda x: f"{float(x):,.2f}" if x else "0.00")
+        df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0)
 
     return df.to_dict("records")
 
@@ -907,31 +975,35 @@ def habilitar_botones(selected_rows):
     Output("inp-responsable", "value"),
     Output("inp-tipo", "value"),
     Output("inp-cuenta", "value"),
-    Output("inp-subcategoria", "value"),
-    Output("inp-detalle", "value"),
-    Output("inp-monto", "value"),
-    Output("store-id-edicion", "data"),
-    Output("btn-guardar", "children"),
+    # allow_duplicate: estas salidas también las escribe `guardar_transaccion`.
+    Output("inp-subcategoria", "value", allow_duplicate=True),
+    Output("inp-detalle", "value", allow_duplicate=True),
+    Output("inp-monto", "value", allow_duplicate=True),
+    Output("store-id-edicion", "data", allow_duplicate=True),
+    Output("btn-guardar", "children", allow_duplicate=True),
+    # La categoría viaja por un store para que `actualizar_categorias` la
+    # respete después de recalcular la lista según el Tipo.
+    Output("store-categoria-edicion", "data"),
     Input("btn-editar", "n_clicks"),
     State("tabla-transacciones", "selected_rows"),
     State("tabla-transacciones", "data"),
     prevent_initial_call=True,
-    allow_duplicate=True,
 )
 def cargar_edicion(n_clicks, selected_rows, data):
+    sin_cambios = (no_update,) * 10
     if not n_clicks or not selected_rows or not data:
-        return [no_update] * 8 + [no_update]
+        return sin_cambios
 
     idx = selected_rows[0]
+    if idx >= len(data):   # la tabla pudo refrescarse tras seleccionar la fila
+        return sin_cambios
     fila = data[idx]
 
-    monto_raw = str(fila.get("Monto", "0")).replace(",", "")
     try:
-        monto_val = float(monto_raw)
-    except Exception:
+        monto_val = float(str(fila.get("Monto", 0)).replace(",", ""))
+    except (TypeError, ValueError):
         monto_val = 0
 
-    btn_txt = [html.I(className="fas fa-sync-alt me-2"), "Actualizar Transacción"]
     return (
         fila.get("Fecha", ""),
         fila.get("Responsable", ""),
@@ -941,61 +1013,70 @@ def cargar_edicion(n_clicks, selected_rows, data):
         fila.get("Detalle", ""),
         monto_val,
         fila.get("ID_Tx", ""),
-        btn_txt,
+        BTN_ACTUALIZAR_TXT,
+        # n_clicks hace que el dato cambie aunque se edite dos veces la misma fila.
+        {"categoria": fila.get("Categoria", ""), "n": n_clicks},
     )
 
 
 # ── 9. Modal de eliminación ───────────────────────────────────────────────────
 
+# El aviso de resultado se emite aquí mismo. Antes lo hacía un callback
+# aparte que anunciaba "eliminada" por el simple hecho de pulsar Confirmar,
+# aunque el borrado en Google Sheets hubiese fallado. Además se refrescan los
+# datos: la fila borrada seguía a la vista hasta el refresco automático.
 @app.callback(
     Output("modal-eliminar", "is_open"),
     Output("store-id-a-eliminar", "data"),
+    Output("alerta-tabla", "children"),
+    Output("alerta-tabla", "is_open"),
+    Output("alerta-tabla", "color"),
+    Output("tabla-transacciones", "selected_rows"),
+    Output("intervalo-refresh", "n_intervals", allow_duplicate=True),
     Input("btn-eliminar", "n_clicks"),
     Input("btn-cancelar-eliminar", "n_clicks"),
     Input("btn-confirmar-eliminar", "n_clicks"),
     State("tabla-transacciones", "selected_rows"),
     State("tabla-transacciones", "data"),
     State("store-id-a-eliminar", "data"),
+    State("intervalo-refresh", "n_intervals"),
     prevent_initial_call=True,
 )
-def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, selected_rows, data, id_a_eliminar):
+def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, selected_rows, data,
+                           id_a_eliminar, n_intervals):
+    cerrar = (False, None) + (no_update,) * 5
     ctx = callback_context
     if not ctx.triggered:
-        return False, None
+        return cerrar
 
     triggered = ctx.triggered[0]["prop_id"]
 
-    if "btn-eliminar" in triggered and selected_rows and data:
-        fila = data[selected_rows[0]]
-        return True, fila.get("ID_Tx")
+    if "btn-eliminar" in triggered:
+        if selected_rows and data and selected_rows[0] < len(data):
+            fila = data[selected_rows[0]]
+            return (True, fila.get("ID_Tx")) + (no_update,) * 5
+        return cerrar
 
     if "btn-cancelar-eliminar" in triggered:
-        return False, None
+        return (False, None, no_update, False, no_update, no_update, no_update)
 
-    if "btn-confirmar-eliminar" in triggered and id_a_eliminar:
+    if "btn-confirmar-eliminar" in triggered:
+        if not id_a_eliminar:
+            return cerrar
         try:
-            db.eliminar_transaccion(id_a_eliminar)
-        except Exception as e:
-            logger.error(f"Error al eliminar: {e}")
-        return False, None
+            exito = db.eliminar_transaccion(id_a_eliminar)
+        except Exception:
+            logger.exception("Error al eliminar la transacción")
+            exito = False
 
-    return False, None
+        if exito:
+            return (False, None, f"✅ Transacción {id_a_eliminar} eliminada.",
+                    True, "success", [], (n_intervals or 0) + 1)
+        return (False, None,
+                f"❌ No se pudo eliminar la transacción {id_a_eliminar}.",
+                True, "danger", no_update, no_update)
 
-
-# ── 10. Alerta tras eliminación ───────────────────────────────────────────────
-
-@app.callback(
-    Output("alerta-tabla", "children"),
-    Output("alerta-tabla", "is_open"),
-    Output("alerta-tabla", "color"),
-    Input("btn-confirmar-eliminar", "n_clicks"),
-    State("store-id-a-eliminar", "data"),
-    prevent_initial_call=True,
-)
-def alerta_eliminacion(n, id_tx):
-    if n and id_tx:
-        return f"✅ Transacción {id_tx} eliminada.", True, "success"
-    return "", False, "success"
+    return cerrar
 
 
 # ── 11. Gráfico Ingresos vs. Egresos ─────────────────────────────────────────
@@ -1013,25 +1094,27 @@ def actualizar_grafico_mensual(txs):
 
     try:
         df = pd.DataFrame(txs)
-        if df.empty or "Fecha" not in df.columns:
+        if df.empty or not {"Fecha", "Tipo", "Monto"}.issubset(df.columns):
             return fig
 
-        df["Mes"] = pd.to_datetime(df["Fecha"], errors="coerce").dt.strftime("%b %Y")
-        df["Monto"] = pd.to_numeric(
-            df["Monto"].astype(str).str.replace(",", ""), errors="coerce"
-        ).fillna(0)
+        df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0)
+
+        # Se agrupa por periodo real en vez de por la etiqueta "%b %Y". El
+        # código anterior ordenaba volviendo a parsear esa etiqueta, algo que
+        # depende del idioma del sistema y dejaba los meses desordenados.
+        df["Periodo"] = pd.to_datetime(df["Fecha"], errors="coerce").dt.to_period("M")
+        df = df[df["Periodo"].notna()]
 
         pivot = df[df["Tipo"].isin(["Ingreso", "Egreso"])].groupby(
-            ["Mes", "Tipo"]
+            ["Periodo", "Tipo"]
         )["Monto"].sum().reset_index()
 
         if pivot.empty:
             return fig
 
-        # Ordenar meses cronológicamente
-        pivot["Fecha_sort"] = pd.to_datetime(pivot["Mes"], format="%b %Y", errors="coerce")
-        pivot = pivot.sort_values("Fecha_sort")
-        meses = pivot["Fecha_sort"].dt.strftime("%b %Y").unique()
+        pivot = pivot.sort_values("Periodo")
+        pivot["Mes"] = pivot["Periodo"].dt.strftime("%b %Y")
+        orden_meses = list(dict.fromkeys(pivot["Mes"]))
 
         fig = go.Figure()
         colores_bar = {"Ingreso": "#2ecc71", "Egreso": "#e74c3c"}
@@ -1047,11 +1130,13 @@ def actualizar_grafico_mensual(txs):
                 textposition="auto",
             ))
 
+        layout = _layout_base()
+        layout["xaxis"] = dict(layout["xaxis"], title="Mes",
+                               categoryorder="array", categoryarray=orden_meses)
+        layout["yaxis"] = dict(layout["yaxis"], title="Monto (RD$)")
         fig.update_layout(
-            **_layout_base(),
+            **layout,
             barmode="group",
-            xaxis_title="Mes",
-            yaxis_title="Monto (RD$)",
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
         )
         return fig
@@ -1075,10 +1160,11 @@ def actualizar_donut(txs):
 
     try:
         df = pd.DataFrame(txs)
+        if df.empty or not {"Fecha", "Tipo", "Monto", "Categoria"}.issubset(df.columns):
+            return fig
+
         mes_str = datetime.now().strftime("%Y-%m")
-        df["Monto"] = pd.to_numeric(
-            df["Monto"].astype(str).str.replace(",", ""), errors="coerce"
-        ).fillna(0)
+        df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0)
         mask = (
             df["Fecha"].astype(str).str.startswith(mes_str) &
             (df["Tipo"] == "Egreso")
@@ -1140,9 +1226,11 @@ def actualizar_semaforo_local(txs_data, presup_data, rango):
         df_tx = pd.DataFrame(txs_data) if txs_data else pd.DataFrame(columns=["Fecha", "Tipo", "Categoria", "Monto"])
         df_presup = pd.DataFrame(presup_data) if presup_data else pd.DataFrame(columns=["Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"])
         
-        # Filtrar Transacciones localmente
+        # Filtrar Transacciones localmente. astype(str) evita el TypeError que
+        # provoca comparar un NaN (fecha ilegible) contra una cadena.
         if "Fecha" in df_tx.columns and not df_tx.empty:
-            df_tx = df_tx[(df_tx["Fecha"] >= inicio) & (df_tx["Fecha"] <= fin)]
+            fechas = df_tx["Fecha"].astype(str)
+            df_tx = df_tx[(fechas >= inicio) & (fechas <= fin)]
             
         # Filtrar Presupuestos localmente
         if "Mes_Anio" in df_presup.columns and not df_presup.empty:

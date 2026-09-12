@@ -1,0 +1,29 @@
+# ═══════════════════════════════════════════════
+# NUNCA subir credenciales ni secretos al repositorio
+# ═══════════════════════════════════════════════
+credentials/
+*.json
+!package.json
+!package-lock.json
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# Sistema operativo / editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Logs
+*.log
