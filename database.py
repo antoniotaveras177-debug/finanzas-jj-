@@ -8,6 +8,7 @@ import logging
 import json
 import secrets
 import threading
+import time
 from datetime import datetime
 from typing import Optional
 
@@ -49,6 +50,17 @@ CREDENTIALS_PATH = os.environ.get(
 TIPOS_PASIVO = ("Tarjeta de Crédito", "Préstamo")
 TIPOS_AHORRO = ("Cuenta de Ahorro", "Fondo Inversión")
 
+# Segundos que se reutiliza una lectura antes de volver a pedirla a la API.
+# Google Sheets permite 60 lecturas por minuto y usuario: sin caché, recargar
+# el dashboard varias veces seguidas agota la cuota y devuelve HTTP 429.
+# Cada escritura invalida la caché, así que un cambio se ve al instante.
+# CACHE_TTL_SEGUNDOS=0 la desactiva (útil para depurar).
+try:
+    CACHE_TTL = max(0.0, float(os.environ.get("CACHE_TTL_SEGUNDOS", "30")))
+except ValueError:
+    logger.warning("CACHE_TTL_SEGUNDOS no es un número; se usan 30 segundos.")
+    CACHE_TTL = 30.0
+
 # ─── Columnas esperadas por hoja ─────────────────────────────────────────────
 COLS_TRANSACCIONES = [
     "ID_Tx", "Fecha", "Responsable", "Tipo",
@@ -81,6 +93,9 @@ class GoogleSheetsDB:
         # La app corre con varios hilos (gunicorn gthread): evitamos que dos
         # peticiones simultáneas abran la conexión al mismo tiempo.
         self._lock = threading.Lock()
+        # Caché de lecturas: {clave: (instante, DataFrame)}
+        self._cache = {}
+        self._cache_lock = threading.Lock()
         logger.info("GoogleSheetsDB inicializado (conexión pendiente).")
 
     # ── Conexión ─────────────────────────────────────────────────────────────
@@ -128,6 +143,40 @@ class GoogleSheetsDB:
         except Exception as e:
             logger.error(f"Error inesperado al conectar con Google Sheets: {e}")
             return False
+
+    # ── Caché de lecturas ────────────────────────────────────────────────────
+
+    def _cache_get(self, clave: str) -> Optional[pd.DataFrame]:
+        """Devuelve una copia del DataFrame cacheado, o None si no vale."""
+        if CACHE_TTL <= 0:
+            return None
+        with self._cache_lock:
+            entrada = self._cache.get(clave)
+            if entrada is None:
+                return None
+            guardado, df = entrada
+            # monotonic() no se ve afectado por cambios de hora del sistema.
+            if time.monotonic() - guardado > CACHE_TTL:
+                self._cache.pop(clave, None)
+                return None
+        # Copia: si el llamador modifica el DataFrame, no corrompe la caché.
+        return df.copy()
+
+    def _cache_set(self, clave: str, df: pd.DataFrame) -> None:
+        if CACHE_TTL <= 0:
+            return
+        with self._cache_lock:
+            self._cache[clave] = (time.monotonic(), df.copy())
+
+    def invalidar_cache(self) -> None:
+        """
+        Descarta la caché. Se llama tras cada escritura para que el cambio se
+        vea de inmediato en vez de esperar a que venza el TTL.
+        """
+        with self._cache_lock:
+            self._cache.clear()
+
+    # ── Hojas ────────────────────────────────────────────────────────────────
 
     def _get_worksheet(self, sheet_key: str) -> Optional[gspread.Worksheet]:
         """Obtiene una hoja de cálculo, reconectando si es necesario."""
@@ -187,23 +236,28 @@ class GoogleSheetsDB:
 
     def get_transacciones(self, limit: Optional[int] = 500) -> pd.DataFrame:
         """
-        Lee las transacciones desde Google Sheets (Operación única).
+        Lee las transacciones desde Google Sheets.
         limit=None devuelve el historial completo (necesario para balances).
+        Se cachea la hoja entera y el recorte se aplica en memoria, así que
+        pedir las últimas 500 o todas cuesta la misma cuota de API.
         """
-        ws = self._get_worksheet("transacciones")
-        if ws is None:
-            return _empty_df(COLS_TRANSACCIONES)
-        try:
-            data = ws.get_all_records(expected_headers=COLS_TRANSACCIONES)
-            if not data:
+        df = self._cache_get("transacciones")
+        if df is None:
+            ws = self._get_worksheet("transacciones")
+            if ws is None:
                 return _empty_df(COLS_TRANSACCIONES)
-            df = pd.DataFrame(data)
-            df = _sanitize_transacciones(df)
-            df = df.sort_values("Fecha", ascending=False, na_position="last")
-            return df.head(limit) if limit else df
-        except Exception as e:
-            logger.error(f"Error al leer transacciones: {e}")
-            return _empty_df(COLS_TRANSACCIONES)
+            try:
+                data = ws.get_all_records(expected_headers=COLS_TRANSACCIONES)
+                df = pd.DataFrame(data) if data else _empty_df(COLS_TRANSACCIONES)
+                if not df.empty:
+                    df = _sanitize_transacciones(df)
+                    df = df.sort_values("Fecha", ascending=False, na_position="last")
+                logger.info(f"Leídas {len(df)} transacciones.")
+                self._cache_set("transacciones", df)
+            except Exception as e:
+                logger.error(f"Error al leer transacciones: {e}")
+                return _empty_df(COLS_TRANSACCIONES)
+        return df.head(limit) if limit else df
 
     def insertar_transaccion(self, datos: dict) -> bool:
         """
@@ -229,6 +283,8 @@ class GoogleSheetsDB:
             ]
             ws.append_row(fila, value_input_option="USER_ENTERED")
             logger.info(f"Transacción {id_tx} insertada exitosamente.")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al insertar transacción: {e}")
@@ -262,6 +318,8 @@ class GoogleSheetsDB:
             ]
             ws.update(f"A{row}:I{row}", [nuevos_valores], value_input_option="USER_ENTERED")
             logger.info(f"Transacción {id_tx} actualizada en fila {row}.")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al actualizar transacción '{id_tx}': {e}")
@@ -281,6 +339,8 @@ class GoogleSheetsDB:
                 return False
             ws.delete_rows(cell.row)
             logger.info(f"Transacción {id_tx} eliminada (fila {cell.row}).")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al eliminar transacción '{id_tx}': {e}")
@@ -292,19 +352,21 @@ class GoogleSheetsDB:
 
     def get_cuentas(self) -> pd.DataFrame:
         """Lee todas las cuentas y tarjetas."""
+        df = self._cache_get("cuentas")
+        if df is not None:
+            return df
         ws = self._get_worksheet("cuentas")
         if ws is None:
             return _empty_df(COLS_CUENTAS)
         try:
             data = ws.get_all_records(expected_headers=COLS_CUENTAS)
-            if not data:
-                return _empty_df(COLS_CUENTAS)
-            df = pd.DataFrame(data)
+            df = pd.DataFrame(data) if data else _empty_df(COLS_CUENTAS)
             for col in COLS_CUENTAS:
                 if col not in df.columns:
                     df[col] = 0 if col == "Balance_Inicial" else ""
             df["Balance_Inicial"] = df["Balance_Inicial"].map(_parse_monto)
             logger.info(f"Leídas {len(df)} cuentas.")
+            self._cache_set("cuentas", df)
             return df
         except Exception as e:
             logger.error(f"Error al leer cuentas: {e}")
@@ -323,6 +385,8 @@ class GoogleSheetsDB:
             ]
             ws.append_row(fila, value_input_option="USER_ENTERED")
             logger.info(f"Cuenta '{datos.get('Nombre_Cuenta')}' insertada.")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al insertar cuenta: {e}")
@@ -337,33 +401,35 @@ class GoogleSheetsDB:
         Lee el presupuesto mensual. Si mes_anio está especificado (ej. '06-2026'),
         filtra por ese mes.
         """
-        ws = self._get_worksheet("presupuesto")
-        if ws is None:
-            return _empty_df(COLS_PRESUPUESTO)
-        try:
-            # Quitamos 'expected_headers=COLS_PRESUPUESTO' para evitar el bloqueo si falta la columna
-            data = ws.get_all_records()
-            if not data:
+        df = self._cache_get("presupuesto")
+        if df is None:
+            ws = self._get_worksheet("presupuesto")
+            if ws is None:
                 return _empty_df(COLS_PRESUPUESTO)
-            
-            df = pd.DataFrame(data)
+            try:
+                # Sin 'expected_headers' para no bloquear si falta una columna
+                data = ws.get_all_records()
+                df = pd.DataFrame(data) if data else _empty_df(COLS_PRESUPUESTO)
 
-            # Aseguramos que existan todas las columnas esperadas aunque falten
-            # en la hoja (p. ej. Porcentaje_Tope, añadida después).
-            for col in COLS_PRESUPUESTO:
-                if col not in df.columns:
-                    df[col] = 0.0 if col in ("Presupuesto_Asignado", "Porcentaje_Tope") else ""
+                # Aseguramos que existan todas las columnas esperadas aunque
+                # falten en la hoja (p. ej. Porcentaje_Tope, añadida después).
+                for col in COLS_PRESUPUESTO:
+                    if col not in df.columns:
+                        df[col] = 0.0 if col in ("Presupuesto_Asignado", "Porcentaje_Tope") else ""
 
-            df["Presupuesto_Asignado"] = df["Presupuesto_Asignado"].map(_parse_monto)
-            df["Porcentaje_Tope"] = df["Porcentaje_Tope"].map(_parse_monto)
+                df["Presupuesto_Asignado"] = df["Presupuesto_Asignado"].map(_parse_monto)
+                df["Porcentaje_Tope"] = df["Porcentaje_Tope"].map(_parse_monto)
 
-            if mes_anio:
-                df = df[df["Mes_Anio"] == mes_anio]
-            logger.info(f"Leídas {len(df)} filas de presupuesto.")
-            return df
-        except Exception as e:
-            logger.error(f"Error al leer presupuesto: {e}")
-            return _empty_df(COLS_PRESUPUESTO)
+                logger.info(f"Leídas {len(df)} filas de presupuesto.")
+                self._cache_set("presupuesto", df)
+            except Exception as e:
+                logger.error(f"Error al leer presupuesto: {e}")
+                return _empty_df(COLS_PRESUPUESTO)
+
+        # El filtro por mes se aplica en memoria: no cuesta una llamada extra.
+        if mes_anio:
+            df = df[df["Mes_Anio"].astype(str) == str(mes_anio)]
+        return df
 
     def insertar_presupuesto(self, datos: dict) -> bool:
         """Inserta o actualiza una línea de presupuesto mensual."""
@@ -379,6 +445,8 @@ class GoogleSheetsDB:
             ]
             ws.append_row(fila, value_input_option="USER_ENTERED")
             logger.info(f"Presupuesto insertado para {datos.get('Mes_Anio')} - {datos.get('Categoria')}.")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al insertar presupuesto: {e}")
@@ -595,7 +663,9 @@ class GoogleSheetsDB:
                 # Si no existe, la añadimos como nueva línea
                 ws.append_row(valores)
                 logger.info(f"Nueva línea insertada para {categoria} en el mes {mes_anio}.")
-                
+
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
             
         except Exception as e:

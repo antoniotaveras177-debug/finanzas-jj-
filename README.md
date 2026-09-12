@@ -70,6 +70,27 @@ cp .env.example .env
 | `GOOGLE_CREDENTIALS_PATH` | Ruta del JSON local (por defecto `credentials/service_account.json`) |
 | `GOOGLE_CREDENTIALS_JSON` | Contenido completo del JSON, para producción (Render). Tiene prioridad sobre el archivo |
 | `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
+| `CACHE_TTL_SEGUNDOS` | Segundos de caché de lecturas (por defecto 30; `0` la desactiva) |
+
+### Caché de lecturas y cuota de Google Sheets
+
+Google Sheets permite **60 lecturas por minuto y usuario**. Cada carga del
+dashboard necesita 3 lecturas (transacciones, cuentas y presupuesto), así que
+recargar varias veces seguidas agotaba la cuota y devolvía `HTTP 429`.
+
+`GoogleSheetsDB` cachea cada hoja durante `CACHE_TTL_SEGUNDOS` (30 por
+defecto). **Cada escritura invalida la caché**, de modo que al guardar, editar
+o eliminar el cambio se ve de inmediato sin esperar al TTL.
+
+> ⚠️ **Usa un solo worker.** La caché vive en memoria de cada proceso. Con
+> `--workers 2`, una escritura solo invalida la caché del worker que la
+> atendió y el otro puede servir datos viejos hasta que venza el TTL. Para una
+> app de uso personal, un worker con varios hilos sobra:
+>
+> ```bash
+> gunicorn app:server --bind 0.0.0.0:$PORT --workers 1 --threads 4 \
+>     --worker-class gthread --timeout 120
+> ```
 
 ### 3. Datos Iniciales Recomendados (Hoja: Cuentas_y_Tarjetas)
 

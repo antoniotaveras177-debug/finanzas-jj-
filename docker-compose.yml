@@ -14,6 +14,7 @@ services:
       - SPREADSHEET_ID=${SPREADSHEET_ID}
       - PORT=8050
       - DEBUG=False
+      - CACHE_TTL_SEGUNDOS=30
     volumes:
       # Montar credenciales de Google (NO incluir en imagen)
       - ./credentials:/app/credentials:ro
