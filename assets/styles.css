@@ -1,0 +1,264 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   styles.css — Finanzas JJ
+   Estilos personalizados sobre el tema Bootstrap FLATLY.
+   Dash carga automáticamente todo lo que haya en assets/.
+
+   Índice:
+     1. Variables y tipografía
+     2. Tarjetas KPI
+     3. Tarjetas y cabeceras
+     4. Formularios (optimizado móvil)
+     5. Tabla de historial
+     6. Semáforo de presupuesto
+     7. Navbar y footer
+     8. Responsive
+     9. Accesibilidad e impresión
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── 1. Variables y tipografía ───────────────────────────────────────────── */
+
+:root {
+    --jj-fuente: "Nunito", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --jj-azul: #2c3e50;
+    --jj-verde: #2ecc71;
+    --jj-rojo: #e74c3c;
+    --jj-amarillo: #f39c12;
+    --jj-gris: #95a5a6;
+    --jj-fondo: #f4f6f8;
+    --jj-radio: 0.75rem;
+    --jj-sombra: 0 2px 12px rgba(44, 62, 80, 0.08);
+    --jj-sombra-hover: 0 8px 24px rgba(44, 62, 80, 0.14);
+    --jj-transicion: 180ms ease;
+}
+
+body {
+    font-family: var(--jj-fuente);
+    background-color: var(--jj-fondo);
+    color: var(--jj-azul);
+    -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, h5, h6,
+.h1, .h2, .h3, .h4, .h5, .h6 {
+    font-family: var(--jj-fuente);
+    letter-spacing: -0.01em;
+}
+
+/* Los importes se leen mejor con cifras de ancho fijo: las columnas cuadran. */
+.kpi-valor,
+#tabla-transacciones td,
+.table td {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+}
+
+/* ── 2. Tarjetas KPI ─────────────────────────────────────────────────────── */
+
+/* Se cualifica con .card para ganar a la regla genérica `.card { border: 0 }`
+   de más abajo, que si no anula este borde lateral. */
+.card.kpi-card {
+    border: 0;
+    border-radius: var(--jj-radio);
+    /* --kpi-color lo inyecta kpi_card() en app.py con el color de cada tarjeta */
+    border-left: 4px solid var(--kpi-color, var(--jj-gris));
+    box-shadow: var(--jj-sombra);
+    transition: transform var(--jj-transicion), box-shadow var(--jj-transicion);
+}
+
+.kpi-card:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--jj-sombra-hover);
+}
+
+.kpi-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 3.25rem;
+    height: 3.25rem;
+    border-radius: 50%;
+    /* color-mix degrada con elegancia: si el navegador no lo soporta, queda el
+       gris claro del fallback anterior en la cascada. */
+    background-color: rgba(44, 62, 80, 0.06);
+    background-color: color-mix(in srgb, var(--kpi-color, #2c3e50) 12%, transparent);
+}
+
+.kpi-titulo {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    line-height: 1.2;
+}
+
+.kpi-valor {
+    /* clamp evita que un importe largo desborde la tarjeta en móvil */
+    font-size: clamp(1.15rem, 4.2vw, 1.6rem);
+    font-weight: 800;
+    line-height: 1.25;
+    word-break: break-word;
+}
+
+/* ── 3. Tarjetas y cabeceras ─────────────────────────────────────────────── */
+
+.card {
+    border: 0;
+    border-radius: var(--jj-radio);
+}
+
+.card-header {
+    background-color: #fff;
+    border-bottom: 1px solid rgba(44, 62, 80, 0.08);
+    font-weight: 700;
+    border-top-left-radius: var(--jj-radio) !important;
+    border-top-right-radius: var(--jj-radio) !important;
+}
+
+/* Período activo junto al título de cada tarjeta */
+#periodo-barras, #periodo-donut, #periodo-semaforo {
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+/* ── 4. Formularios (optimizado móvil) ───────────────────────────────────── */
+
+.form-label {
+    font-weight: 700;
+    font-size: 0.88rem;
+    margin-bottom: 0.25rem;
+}
+
+.form-control, .form-select, .input-group-text {
+    border-radius: 0.5rem;
+    border-color: rgba(44, 62, 80, 0.15);
+}
+
+.form-control:focus, .form-select:focus {
+    border-color: var(--jj-verde);
+    box-shadow: 0 0 0 0.2rem rgba(46, 204, 113, 0.2);
+}
+
+.btn {
+    border-radius: 0.5rem;
+    font-weight: 700;
+}
+
+/* Objetivos táctiles cómodos en el formulario de registro */
+#formulario .form-control,
+#formulario .form-select,
+#config-presupuesto .form-control,
+#config-presupuesto .form-select {
+    min-height: 2.75rem;
+}
+
+/* ── 5. Tabla de historial ───────────────────────────────────────────────── */
+
+#tabla-transacciones .dash-spreadsheet-container {
+    border-radius: 0.5rem;
+    overflow: hidden;
+}
+
+#tabla-transacciones .dash-cell,
+#tabla-transacciones .dash-header {
+    white-space: normal;
+    height: auto;
+}
+
+/* Los importes alineados a la derecha se comparan de un vistazo */
+#tabla-transacciones .dash-cell.column-8,
+#tabla-transacciones .dash-header.column-8 {
+    text-align: right !important;
+}
+
+/* ── 6. Semáforo de presupuesto ──────────────────────────────────────────── */
+
+#tabla-presupuesto-semaforo .badge {
+    letter-spacing: 0.04em;
+    font-size: 0.72rem;
+}
+
+#tabla-presupuesto-semaforo td,
+#tabla-presupuesto-semaforo th {
+    vertical-align: middle;
+}
+
+/* ── 7. Navbar y footer ──────────────────────────────────────────────────── */
+
+.navbar {
+    border-radius: 0;
+}
+
+.navbar .navbar-brand {
+    letter-spacing: -0.02em;
+}
+
+footer .small, footer p {
+    font-size: 0.85rem;
+}
+
+/* ── 8. Responsive ───────────────────────────────────────────────────────── */
+
+@media (max-width: 575.98px) {
+    .kpi-icon {
+        width: 2.75rem;
+        height: 2.75rem;
+    }
+
+    .kpi-icon .fa-2x {
+        font-size: 1.4em;
+    }
+
+    .card-header {
+        font-size: 0.95rem;
+    }
+
+    /* Un tamaño < 16px hace que iOS Safari haga zoom al enfocar el campo */
+    .form-control, .form-select {
+        font-size: 16px;
+    }
+
+    /* Botones de acción del historial a ancho completo: más fáciles de pulsar */
+    #btn-editar, #btn-eliminar {
+        width: 100%;
+        margin: 0 0 0.5rem 0 !important;
+    }
+}
+
+@media (min-width: 992px) {
+    .kpi-valor {
+        font-size: 1.5rem;
+    }
+}
+
+/* ── 9. Accesibilidad e impresión ────────────────────────────────────────── */
+
+/* Foco siempre visible al navegar con teclado */
+:focus-visible {
+    outline: 3px solid rgba(46, 204, 113, 0.55);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        transition-duration: 0.001ms !important;
+    }
+}
+
+@media print {
+    .navbar, #formulario, #config-presupuesto,
+    #btn-refresh, #btn-refresh-global, #btn-editar, #btn-eliminar {
+        display: none !important;
+    }
+
+    .card {
+        box-shadow: none !important;
+        border: 1px solid #ddd !important;
+        break-inside: avoid;
+    }
+
+    body {
+        background: #fff;
+    }
+}

@@ -6,6 +6,9 @@ Finanzas en Pareja: Jose & Jeanny
 import os
 import logging
 import json
+import secrets
+import threading
+import time
 from datetime import datetime
 from typing import Optional
 
@@ -37,39 +40,26 @@ SHEET_NAMES = {
 # ID del documento de Google Sheets (se configura en .env o variable de entorno)
 SPREADSHEET_ID = os.environ.get("SPREADSHEET_ID", "TU_SPREADSHEET_ID_AQUI")
 
-# 1. Intentamos buscar la variable de entorno de producción (Render)
-creds_json_string = os.environ.get("GOOGLE_CREDENTIALS_JSON")
+# Ruta del JSON de la Service Account para entorno local. En producción se usa
+# la variable de entorno GOOGLE_CREDENTIALS_JSON con el contenido del archivo.
+CREDENTIALS_PATH = os.environ.get(
+    "GOOGLE_CREDENTIALS_PATH", "credentials/service_account.json"
+)
 
-# ╔═══════════════════════════════════════════════════════════════════════════╗
-# ║                   AUTENTICACIÓN INTELIGENTE Y SEGURA                      ║
-# ╚═══════════════════════════════════════════════════════════════════════════╗
+# Tipos de cuenta: los pasivos acumulan deuda (saldo positivo = se debe dinero).
+TIPOS_PASIVO = ("Tarjeta de Crédito", "Préstamo")
+TIPOS_AHORRO = ("Cuenta de Ahorro", "Fondo Inversión")
 
-
-
-if creds_json_string:
-    try:
-        # EN ENTORNO DE PRODUCCIÓN (RENDER)
-        # Convertimos el texto plano del JSON de nuevo a un diccionario de Python
-        creds_dict = json.loads(creds_json_string)
-        credentials = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
-        gc = gspread.authorize(credentials)
-        logger.info("Conexión exitosa a Google Sheets usando variables de entorno (Producción).")
-    except Exception as e:
-        logger.critical(f"Error al parsear las credenciales JSON en producción: {e}")
-        raise e
-else:
-    # EN ENTORNO LOCAL (TU COMPUTADORA)
-    # Aquí puedes seguir usando tu archivo local sin problemas.
-    # Asegúrate de mapear la ruta correcta a tu archivo real.
-    ruta_json_local = "credentials/service_account.json" 
-    
-    if os.path.exists(ruta_json_local):
-        credentials = Credentials.from_service_account_file(ruta_json_local, scopes=SCOPES)
-        gc = gspread.authorize(credentials)
-        logger.info("Conexión exitosa a Google Sheets usando archivo JSON local (Desarrollo).")
-    else:
-        logger.error("No se encontró el archivo de credenciales local ni la variable de entorno.")
-        gc = None
+# Segundos que se reutiliza una lectura antes de volver a pedirla a la API.
+# Google Sheets permite 60 lecturas por minuto y usuario: sin caché, recargar
+# el dashboard varias veces seguidas agota la cuota y devuelve HTTP 429.
+# Cada escritura invalida la caché, así que un cambio se ve al instante.
+# CACHE_TTL_SEGUNDOS=0 la desactiva (útil para depurar).
+try:
+    CACHE_TTL = max(0.0, float(os.environ.get("CACHE_TTL_SEGUNDOS", "30")))
+except ValueError:
+    logger.warning("CACHE_TTL_SEGUNDOS no es un número; se usan 30 segundos.")
+    CACHE_TTL = 30.0
 
 # ─── Columnas esperadas por hoja ─────────────────────────────────────────────
 COLS_TRANSACCIONES = [
@@ -96,16 +86,32 @@ class GoogleSheetsDB:
     Usa un patrón de conexión perezosa (lazy connection) con reconexión automática.
     """
 
-    def __init__(self, credentials_path: str = "credentials/service_account.json"):
-        self.credentials_path = credentials_path
+    def __init__(self, credentials_path: str = None):
+        self.credentials_path = credentials_path or CREDENTIALS_PATH
         self._client: Optional[gspread.Client] = None
         self._spreadsheet: Optional[gspread.Spreadsheet] = None
+        # La app corre con varios hilos (gunicorn gthread): evitamos que dos
+        # peticiones simultáneas abran la conexión al mismo tiempo.
+        self._lock = threading.Lock()
+        # Caché de lecturas: {clave: (instante, DataFrame)}
+        self._cache = {}
+        self._cache_lock = threading.Lock()
         logger.info("GoogleSheetsDB inicializado (conexión pendiente).")
 
     # ── Conexión ─────────────────────────────────────────────────────────────
 
     def _connect(self) -> bool:
         """Establece la conexión con Google Sheets. Retorna True si exitoso."""
+        with self._lock:
+            return self._connect_unlocked()
+
+    def _connect_unlocked(self) -> bool:
+        if not SPREADSHEET_ID or SPREADSHEET_ID == "TU_SPREADSHEET_ID_AQUI":
+            logger.error(
+                "SPREADSHEET_ID no está configurado. Defínelo en el archivo .env "
+                "o como variable de entorno."
+            )
+            return False
         try:
             # 1. Intentamos usar primero la variable segura de Render si existe
             creds_json_string = os.environ.get("GOOGLE_CREDENTIALS_JSON")
@@ -126,11 +132,51 @@ class GoogleSheetsDB:
             logger.error(f"Archivo de credenciales no encontrado: {self.credentials_path}")
             return False
         except gspread.exceptions.SpreadsheetNotFound:
-            logger.error(f"Spreadsheet con ID '{SPREADSHEET_ID}' no encontrado.")
+            logger.error(
+                f"Spreadsheet con ID '{SPREADSHEET_ID}' no encontrado. Verifica el ID "
+                f"y que el documento esté compartido con la Service Account."
+            )
+            return False
+        except json.JSONDecodeError as e:
+            logger.error(f"GOOGLE_CREDENTIALS_JSON no contiene un JSON válido: {e}")
             return False
         except Exception as e:
             logger.error(f"Error inesperado al conectar con Google Sheets: {e}")
             return False
+
+    # ── Caché de lecturas ────────────────────────────────────────────────────
+
+    def _cache_get(self, clave: str) -> Optional[pd.DataFrame]:
+        """Devuelve una copia del DataFrame cacheado, o None si no vale."""
+        if CACHE_TTL <= 0:
+            return None
+        with self._cache_lock:
+            entrada = self._cache.get(clave)
+            if entrada is None:
+                return None
+            guardado, df = entrada
+            # monotonic() no se ve afectado por cambios de hora del sistema.
+            if time.monotonic() - guardado > CACHE_TTL:
+                self._cache.pop(clave, None)
+                return None
+        # Copia: si el llamador modifica el DataFrame, no corrompe la caché.
+        return df.copy()
+
+    def _cache_set(self, clave: str, df: pd.DataFrame) -> None:
+        if CACHE_TTL <= 0:
+            return
+        with self._cache_lock:
+            self._cache[clave] = (time.monotonic(), df.copy())
+
+    def invalidar_cache(self) -> None:
+        """
+        Descarta la caché. Se llama tras cada escritura para que el cambio se
+        vea de inmediato en vez de esperar a que venza el TTL.
+        """
+        with self._cache_lock:
+            self._cache.clear()
+
+    # ── Hojas ────────────────────────────────────────────────────────────────
 
     def _get_worksheet(self, sheet_key: str) -> Optional[gspread.Worksheet]:
         """Obtiene una hoja de cálculo, reconectando si es necesario."""
@@ -188,22 +234,30 @@ class GoogleSheetsDB:
     #  TRANSACCIONES — CRUD
     # ══════════════════════════════════════════════════════════════════════════
 
-    def get_transacciones(self, limit: int = 500) -> pd.DataFrame:
-        """Lee todas las transacciones desde Google Sheets (Operación única)."""
-        ws = self._get_worksheet("transacciones")
-        if ws is None:
-            return _empty_df(COLS_TRANSACCIONES)
-        try:
-            data = ws.get_all_records(expected_headers=COLS_TRANSACCIONES)
-            if not data:
+    def get_transacciones(self, limit: Optional[int] = 500) -> pd.DataFrame:
+        """
+        Lee las transacciones desde Google Sheets.
+        limit=None devuelve el historial completo (necesario para balances).
+        Se cachea la hoja entera y el recorte se aplica en memoria, así que
+        pedir las últimas 500 o todas cuesta la misma cuota de API.
+        """
+        df = self._cache_get("transacciones")
+        if df is None:
+            ws = self._get_worksheet("transacciones")
+            if ws is None:
                 return _empty_df(COLS_TRANSACCIONES)
-            df = pd.DataFrame(data)
-            df = _sanitize_transacciones(df)
-            df = df.sort_values("Fecha", ascending=False)
-            return df.head(limit)
-        except Exception as e:
-            logger.error(f"Error al leer transacciones: {e}")
-            return _empty_df(COLS_TRANSACCIONES)
+            try:
+                data = ws.get_all_records(expected_headers=COLS_TRANSACCIONES)
+                df = pd.DataFrame(data) if data else _empty_df(COLS_TRANSACCIONES)
+                if not df.empty:
+                    df = _sanitize_transacciones(df)
+                    df = df.sort_values("Fecha", ascending=False, na_position="last")
+                logger.info(f"Leídas {len(df)} transacciones.")
+                self._cache_set("transacciones", df)
+            except Exception as e:
+                logger.error(f"Error al leer transacciones: {e}")
+                return _empty_df(COLS_TRANSACCIONES)
+        return df.head(limit) if limit else df
 
     def insertar_transaccion(self, datos: dict) -> bool:
         """
@@ -215,7 +269,7 @@ class GoogleSheetsDB:
             return False
         try:
             id_tx = _generar_id_tx()
-            monto = float(str(datos.get("Monto", 0)).replace(",", "."))
+            monto = _parse_monto(datos.get("Monto", 0))
             fila = [
                 id_tx,
                 datos.get("Fecha", datetime.now().strftime("%Y-%m-%d")),
@@ -229,6 +283,8 @@ class GoogleSheetsDB:
             ]
             ws.append_row(fila, value_input_option="USER_ENTERED")
             logger.info(f"Transacción {id_tx} insertada exitosamente.")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al insertar transacción: {e}")
@@ -248,7 +304,7 @@ class GoogleSheetsDB:
                 return False
 
             row = cell.row
-            monto = float(str(datos.get("Monto", 0)).replace(",", "."))
+            monto = _parse_monto(datos.get("Monto", 0))
             nuevos_valores = [
                 id_tx,
                 datos.get("Fecha", ""),
@@ -262,6 +318,8 @@ class GoogleSheetsDB:
             ]
             ws.update(f"A{row}:I{row}", [nuevos_valores], value_input_option="USER_ENTERED")
             logger.info(f"Transacción {id_tx} actualizada en fila {row}.")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al actualizar transacción '{id_tx}': {e}")
@@ -281,6 +339,8 @@ class GoogleSheetsDB:
                 return False
             ws.delete_rows(cell.row)
             logger.info(f"Transacción {id_tx} eliminada (fila {cell.row}).")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al eliminar transacción '{id_tx}': {e}")
@@ -292,16 +352,21 @@ class GoogleSheetsDB:
 
     def get_cuentas(self) -> pd.DataFrame:
         """Lee todas las cuentas y tarjetas."""
+        df = self._cache_get("cuentas")
+        if df is not None:
+            return df
         ws = self._get_worksheet("cuentas")
         if ws is None:
             return _empty_df(COLS_CUENTAS)
         try:
             data = ws.get_all_records(expected_headers=COLS_CUENTAS)
-            if not data:
-                return _empty_df(COLS_CUENTAS)
-            df = pd.DataFrame(data)
-            df["Balance_Inicial"] = pd.to_numeric(df["Balance_Inicial"], errors="coerce").fillna(0)
+            df = pd.DataFrame(data) if data else _empty_df(COLS_CUENTAS)
+            for col in COLS_CUENTAS:
+                if col not in df.columns:
+                    df[col] = 0 if col == "Balance_Inicial" else ""
+            df["Balance_Inicial"] = df["Balance_Inicial"].map(_parse_monto)
             logger.info(f"Leídas {len(df)} cuentas.")
+            self._cache_set("cuentas", df)
             return df
         except Exception as e:
             logger.error(f"Error al leer cuentas: {e}")
@@ -316,10 +381,12 @@ class GoogleSheetsDB:
             fila = [
                 datos.get("Nombre_Cuenta", ""),
                 datos.get("Tipo_Cuenta", ""),
-                float(str(datos.get("Balance_Inicial", 0)).replace(",", ".")),
+                _parse_monto(datos.get("Balance_Inicial", 0)),
             ]
             ws.append_row(fila, value_input_option="USER_ENTERED")
             logger.info(f"Cuenta '{datos.get('Nombre_Cuenta')}' insertada.")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al insertar cuenta: {e}")
@@ -334,36 +401,35 @@ class GoogleSheetsDB:
         Lee el presupuesto mensual. Si mes_anio está especificado (ej. '06-2026'),
         filtra por ese mes.
         """
-        ws = self._get_worksheet("presupuesto")
-        if ws is None:
-            return _empty_df(COLS_PRESUPUESTO)
-        try:
-            # Quitamos 'expected_headers=COLS_PRESUPUESTO' para evitar el bloqueo si falta la columna
-            data = ws.get_all_records()
-            if not data:
+        df = self._cache_get("presupuesto")
+        if df is None:
+            ws = self._get_worksheet("presupuesto")
+            if ws is None:
                 return _empty_df(COLS_PRESUPUESTO)
-            
-            df = pd.DataFrame(data)
-            
-            # Asegurarnos de que la columna Porcentaje_Tope exista en el DataFrame aunque no esté en el Excel
-            if "Porcentaje_Tope" not in df.columns:
-                df["Porcentaje_Tope"] = 0.0
+            try:
+                # Sin 'expected_headers' para no bloquear si falta una columna
+                data = ws.get_all_records()
+                df = pd.DataFrame(data) if data else _empty_df(COLS_PRESUPUESTO)
 
-            df["Presupuesto_Asignado"] = pd.to_numeric(
-                df["Presupuesto_Asignado"], errors="coerce"
-            ).fillna(0)
-            
-            df["Porcentaje_Tope"] = pd.to_numeric(
-                df["Porcentaje_Tope"], errors="coerce"
-            ).fillna(0)
+                # Aseguramos que existan todas las columnas esperadas aunque
+                # falten en la hoja (p. ej. Porcentaje_Tope, añadida después).
+                for col in COLS_PRESUPUESTO:
+                    if col not in df.columns:
+                        df[col] = 0.0 if col in ("Presupuesto_Asignado", "Porcentaje_Tope") else ""
 
-            if mes_anio:
-                df = df[df["Mes_Anio"] == mes_anio]
-            logger.info(f"Leídas {len(df)} filas de presupuesto.")
-            return df
-        except Exception as e:
-            logger.error(f"Error al leer presupuesto: {e}")
-            return _empty_df(COLS_PRESUPUESTO)
+                df["Presupuesto_Asignado"] = df["Presupuesto_Asignado"].map(_parse_monto)
+                df["Porcentaje_Tope"] = df["Porcentaje_Tope"].map(_parse_monto)
+
+                logger.info(f"Leídas {len(df)} filas de presupuesto.")
+                self._cache_set("presupuesto", df)
+            except Exception as e:
+                logger.error(f"Error al leer presupuesto: {e}")
+                return _empty_df(COLS_PRESUPUESTO)
+
+        # El filtro por mes se aplica en memoria: no cuesta una llamada extra.
+        if mes_anio:
+            df = df[df["Mes_Anio"].astype(str) == str(mes_anio)]
+        return df
 
     def insertar_presupuesto(self, datos: dict) -> bool:
         """Inserta o actualiza una línea de presupuesto mensual."""
@@ -374,10 +440,13 @@ class GoogleSheetsDB:
             fila = [
                 datos.get("Mes_Anio", ""),
                 datos.get("Categoria", ""),
-                float(str(datos.get("Presupuesto_Asignado", 0)).replace(",", ".")),
+                _parse_monto(datos.get("Presupuesto_Asignado", 0)),
+                _parse_monto(datos.get("Porcentaje_Tope", 0)),
             ]
             ws.append_row(fila, value_input_option="USER_ENTERED")
             logger.info(f"Presupuesto insertado para {datos.get('Mes_Anio')} - {datos.get('Categoria')}.")
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
         except Exception as e:
             logger.error(f"Error al insertar presupuesto: {e}")
@@ -387,33 +456,42 @@ class GoogleSheetsDB:
     #  LÓGICA FINANCIERA CALCULADA
     # ══════════════════════════════════════════════════════════════════════════
 
-    def calcular_balances(self, fecha_fin: str = None) -> dict:
+    def calcular_balances(self, df_tx: pd.DataFrame = None,
+                          df_ctas: pd.DataFrame = None) -> dict:
         """
         Calcula el estado financiero consolidado:
         - Saldo disponible por cuenta (balance inicial +/- movimientos)
         - Deuda total de tarjetas de crédito
         - Total en ahorros / inversiones
-        - Progreso vs presupuesto mensual
+        - Gasto del mes en curso
+
+        Acepta los DataFrames ya descargados para no repetir llamadas a la API
+        de Google Sheets (que tiene cuota por minuto).
         """
-        df_tx = self.get_transacciones()
         try:
-            df_tx   = self.get_transacciones()
-            df_ctas = self.get_cuentas()
-            mes_actual = datetime.now().strftime("%m-%Y")
+            # limit=None: el balance debe considerar TODO el historial, no solo
+            # las últimas N transacciones.
+            if df_tx is None:
+                df_tx = self.get_transacciones(limit=None)
+            if df_ctas is None:
+                df_ctas = self.get_cuentas()
 
             # ── Saldos de cuentas ──────────────────────────────────────────
             balances = {}
             for _, row in df_ctas.iterrows():
-                balances[row["Nombre_Cuenta"]] = {
+                nombre = str(row["Nombre_Cuenta"]).strip()
+                if not nombre:
+                    continue
+                balances[nombre] = {
                     "tipo":    row["Tipo_Cuenta"],
-                    "balance": float(row["Balance_Inicial"]),
+                    "balance": _parse_monto(row["Balance_Inicial"]),
                 }
 
             if not df_tx.empty:
                 for _, tx in df_tx.iterrows():
-                    cuenta = tx.get("Cuenta_Origen", "")
+                    cuenta = str(tx.get("Cuenta_Origen", "") or "").strip()
                     tipo   = tx.get("Tipo", "")
-                    monto  = float(tx.get("Monto", 0))
+                    monto  = _parse_monto(tx.get("Monto", 0))
 
                     if cuenta not in balances:
                         continue
@@ -423,36 +501,43 @@ class GoogleSheetsDB:
                     if tipo == "Ingreso":
                         balances[cuenta]["balance"] += monto
                     elif tipo == "Egreso":
-                        if tipo_cuenta == "Tarjeta de Crédito":
-                            balances[cuenta]["balance"] += monto  # Aumenta deuda TC
+                        if tipo_cuenta in TIPOS_PASIVO:
+                            balances[cuenta]["balance"] += monto  # Aumenta la deuda
                         else:
                             balances[cuenta]["balance"] -= monto
                     elif tipo == "Transferencia":
-                        balances[cuenta]["balance"] -= monto  # Pago reduce saldo banco
-                        # Si hay cuenta_destino en el futuro, se incrementaría allá
+                        # Sale dinero de la cuenta de origen...
+                        balances[cuenta]["balance"] -= monto
+                        # ...y entra en la de destino, si se pudo identificar.
+                        destino = _resolver_cuenta_destino(tx, balances, cuenta)
+                        if destino:
+                            if balances[destino]["tipo"] in TIPOS_PASIVO:
+                                balances[destino]["balance"] -= monto  # Abona la deuda
+                            else:
+                                balances[destino]["balance"] += monto
 
             # ── Métricas agregadas ─────────────────────────────────────────
             deuda_tc     = sum(v["balance"] for v in balances.values() if v["tipo"] == "Tarjeta de Crédito")
-            total_ahorro = sum(v["balance"] for v in balances.values() if v["tipo"] in ["Cuenta de Ahorro", "Fondo Inversión"])
-            fondo_emerg  = sum(v["balance"] for v in balances.values() if "emergencia" in v.get("nombre","").lower())
+            total_ahorro = sum(v["balance"] for v in balances.values() if v["tipo"] in TIPOS_AHORRO)
             disponible   = sum(v["balance"] for v in balances.values() if v["tipo"] == "Cuenta de Ahorro")
 
             # ── Gasto mes actual ───────────────────────────────────────────
-            gasto_mes = 0
-            if not df_tx.empty and "Fecha" in df_tx.columns:
+            gasto_mes = 0.0
+            if not df_tx.empty and {"Fecha", "Tipo", "Monto"}.issubset(df_tx.columns):
                 mes_str = datetime.now().strftime("%Y-%m")
                 mask = (
                     df_tx["Fecha"].astype(str).str.startswith(mes_str) &
                     (df_tx["Tipo"] == "Egreso")
                 )
-                gasto_mes = df_tx.loc[mask, "Monto"].sum()
+                gasto_mes = float(df_tx.loc[mask, "Monto"].sum())
 
+            # float() explícito: los tipos de numpy no son serializables a JSON.
             return {
-                "balances":    balances,
-                "deuda_tc":    abs(deuda_tc),
-                "total_ahorro": total_ahorro,
-                "disponible":  disponible,
-                "gasto_mes":   gasto_mes,
+                "balances":     balances,
+                "deuda_tc":     abs(float(deuda_tc)),
+                "total_ahorro": float(total_ahorro),
+                "disponible":   float(disponible),
+                "gasto_mes":    gasto_mes,
             }
         except Exception as e:
             logger.error(f"Error al calcular balances: {e}")
@@ -463,23 +548,37 @@ class GoogleSheetsDB:
 
     def calcular_presupuesto_vs_real(self, df_tx_filtrado: pd.DataFrame, df_presup_filtrado: pd.DataFrame) -> pd.DataFrame:
         """Compara presupuesto vs real usando datos pasados por el controlador en memoria."""
-        if df_presup_filtrado.empty:
+        if df_presup_filtrado.empty or "Categoria" not in df_presup_filtrado.columns:
             return pd.DataFrame()
 
+        df_presup = df_presup_filtrado.copy()
+        # La hoja puede no tener todavía la columna Porcentaje_Tope.
+        if "Porcentaje_Tope" not in df_presup.columns:
+            df_presup["Porcentaje_Tope"] = 0.0
+        if "Presupuesto_Asignado" not in df_presup.columns:
+            df_presup["Presupuesto_Asignado"] = 0.0
+        df_presup["Presupuesto_Asignado"] = pd.to_numeric(
+            df_presup["Presupuesto_Asignado"], errors="coerce").fillna(0.0)
+        df_presup["Porcentaje_Tope"] = pd.to_numeric(
+            df_presup["Porcentaje_Tope"], errors="coerce").fillna(0.0)
+
         # 1. Agrupar los presupuestos si vienen de múltiples meses
-        df_presup_agrupado = df_presup_filtrado.groupby("Categoria").agg({
+        df_presup_agrupado = df_presup.groupby("Categoria").agg({
             "Presupuesto_Asignado": "sum",
             "Porcentaje_Tope": "mean"
         }).reset_index()
 
-        # 2. Calcular Ingreso Total del periodo para el % Tope
+        # 2/3. Ingresos y egresos reales del periodo
+        tiene_tx = (
+            not df_tx_filtrado.empty
+            and {"Tipo", "Monto", "Categoria"}.issubset(df_tx_filtrado.columns)
+        )
         ingreso_total = 0.0
-        if not df_tx_filtrado.empty and "Tipo" in df_tx_filtrado.columns:
-            ingreso_total = df_tx_filtrado[df_tx_filtrado["Tipo"] == "Ingreso"]["Monto"].sum()
-
-        # 3. Agrupar Egresos reales
-        if not df_tx_filtrado.empty and "Tipo" in df_tx_filtrado.columns:
-            df_egresos = df_tx_filtrado[df_tx_filtrado["Tipo"] == "Egreso"].copy()
+        if tiene_tx:
+            df_tx = df_tx_filtrado.copy()
+            df_tx["Monto"] = pd.to_numeric(df_tx["Monto"], errors="coerce").fillna(0.0)
+            ingreso_total = float(df_tx[df_tx["Tipo"] == "Ingreso"]["Monto"].sum())
+            df_egresos = df_tx[df_tx["Tipo"] == "Egreso"]
             gasto_real = df_egresos.groupby("Categoria")["Monto"].sum().reset_index()
             gasto_real.columns = ["Categoria", "Gasto_Real"]
         else:
@@ -489,11 +588,18 @@ class GoogleSheetsDB:
         df_merged = df_presup_agrupado.merge(gasto_real, on="Categoria", how="left")
         df_merged["Gasto_Real"] = df_merged["Gasto_Real"].fillna(0)
         df_merged["Diferencia"] = df_merged["Presupuesto_Asignado"] - df_merged["Gasto_Real"]
-        df_merged["Pct_Consumido"] = (df_merged["Gasto_Real"] / df_merged["Presupuesto_Asignado"].replace(0, 1) * 100).round(1)
-        
-        if "Porcentaje_Tope" not in df_merged.columns: 
-            df_merged["Porcentaje_Tope"] = 0.0
-        df_merged["Pct_Ingreso_Real"] = (df_merged["Gasto_Real"] / ingreso_total * 100).round(1) if ingreso_total > 0 else 0.0
+
+        # Sin presupuesto asignado el % consumido es 0, no un número inflado
+        # (antes se dividía entre 1, devolviendo el gasto entero como porcentaje).
+        presup = df_merged["Presupuesto_Asignado"]
+        df_merged["Pct_Consumido"] = (
+            (df_merged["Gasto_Real"] / presup.where(presup > 0)).fillna(0) * 100
+        ).round(1)
+
+        df_merged["Pct_Ingreso_Real"] = (
+            (df_merged["Gasto_Real"] / ingreso_total * 100).round(1)
+            if ingreso_total > 0 else 0.0
+        )
 
         def semaforo(row):
             tope, pct_ing, pct_presup = row["Porcentaje_Tope"], row["Pct_Ingreso_Real"], row["Pct_Consumido"]
@@ -557,7 +663,9 @@ class GoogleSheetsDB:
                 # Si no existe, la añadimos como nueva línea
                 ws.append_row(valores)
                 logger.info(f"Nueva línea insertada para {categoria} en el mes {mes_anio}.")
-                
+
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
             return True
             
         except Exception as e:
@@ -574,8 +682,71 @@ def _empty_df(columns: list) -> pd.DataFrame:
 
 
 def _generar_id_tx() -> str:
-    """Genera un ID único para cada transacción: TX-YYYYMMDD-HHMMSS"""
-    return f"TX-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    """
+    Genera un ID único para cada transacción: TX-YYYYMMDD-HHMMSS-xxxxxx
+
+    El sufijo aleatorio es imprescindible: con solo precisión de segundos, dos
+    registros hechos en el mismo segundo (o desde los dos workers de gunicorn)
+    compartían ID, y editar o eliminar afectaba a la transacción equivocada.
+    """
+    return f"TX-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+
+
+def _parse_monto(valor) -> float:
+    """
+    Convierte a float un monto que puede venir como número o como texto con
+    separadores ('1,234.56', '1.234,56', 'RD$ 1 234'). Devuelve 0.0 si no es
+    interpretable, en lugar de reventar o producir un valor incorrecto.
+    """
+    if valor is None:
+        return 0.0
+    if isinstance(valor, bool):
+        return 0.0
+    if isinstance(valor, (int, float)):
+        return 0.0 if pd.isna(valor) else float(valor)
+
+    txt = str(valor).strip()
+    for basura in ("RD$", "US$", "$", " ", "\u00a0"):
+        txt = txt.replace(basura, "")
+    if not txt:
+        return 0.0
+
+    negativo = txt.startswith("-") or (txt.startswith("(") and txt.endswith(")"))
+    txt = txt.strip("()").lstrip("+-")
+
+    if "," in txt and "." in txt:
+        # El separador que aparece más a la derecha es el decimal.
+        if txt.rfind(",") > txt.rfind("."):
+            txt = txt.replace(".", "").replace(",", ".")
+        else:
+            txt = txt.replace(",", "")
+    elif "," in txt:
+        entero, _, decimales = txt.rpartition(",")
+        # 1 o 2 dígitos tras la coma => coma decimal; si no, separador de miles.
+        txt = (f"{entero.replace(',', '')}.{decimales}"
+               if len(decimales) in (1, 2) else txt.replace(",", ""))
+
+    try:
+        numero = float(txt)
+    except ValueError:
+        return 0.0
+    return -numero if negativo else numero
+
+
+def _resolver_cuenta_destino(tx, balances: dict, origen: str) -> Optional[str]:
+    """
+    Identifica la cuenta que recibe el dinero en una transferencia.
+
+    Se busca en la columna opcional 'Cuenta_Destino' y, si no existe, en
+    'Subcategoria' (donde la guía de registro pide anotar la cuenta destino).
+    Solo se acepta si coincide con una cuenta registrada, así que si no se
+    indica nada el comportamiento es el de antes: solo se descuenta del origen.
+    """
+    for campo in ("Cuenta_Destino", "Subcategoria"):
+        destino = str(tx.get(campo, "") or "").strip()
+        if destino and destino != origen and destino in balances:
+            return destino
+    return None
 
 
 def _sanitize_transacciones(df: pd.DataFrame) -> pd.DataFrame:
@@ -583,9 +754,9 @@ def _sanitize_transacciones(df: pd.DataFrame) -> pd.DataFrame:
     if "Fecha" in df.columns:
         df["Fecha"] = pd.to_datetime(df["Fecha"], errors="coerce").dt.strftime("%Y-%m-%d")
     if "Monto" in df.columns:
-        df["Monto"] = pd.to_numeric(
-            df["Monto"].astype(str).str.replace(",", "."), errors="coerce"
-        ).fillna(0)
+        # _parse_monto entiende tanto '1.234,56' como '1,234.56'. El reemplazo
+        # anterior (',' -> '.') convertía '1,234.56' en '1.234.56' => NaN => 0.
+        df["Monto"] = df["Monto"].map(_parse_monto)
     return df
 
 
