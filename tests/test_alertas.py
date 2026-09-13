@@ -233,3 +233,16 @@ def test_se_usa_el_modo_TLS_que_toca_segun_el_puerto(
 
     assert registro["clase"] == clase_esperada
     assert registro["starttls"] is usa_starttls
+
+
+def test_la_contrasena_de_aplicacion_admite_espacios(monkeypatch):
+    # Google las muestra como "abcd efgh ijkl mnop"; pegadas con espacios el
+    # login de Gmail falla, y el error que devuelve no lo explica.
+    monkeypatch.setenv("SMTP_PASSWORD", "abcd efgh ijkl mnop")
+    import importlib
+    recargado = importlib.reload(N)
+    try:
+        assert recargado.SMTP_PASSWORD == "abcdefghijklmnop"
+    finally:
+        monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+        importlib.reload(N)

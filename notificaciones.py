@@ -28,7 +28,10 @@ logger = logging.getLogger(__name__)
 SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
 SMTP_USER = os.environ.get("SMTP_USER", "").strip()
-SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "").strip()
+# Google muestra las contraseñas de aplicación en grupos de cuatro
+# ("abcd efgh ijkl mnop"); pegadas tal cual, el login falla. Se quitan los
+# espacios: ninguna clave SMTP legítima los lleva dentro.
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "").strip().replace(" ", "")
 REMITENTE_NOMBRE = os.environ.get("REMITENTE_NOMBRE", "Finanzas JJ")
 
 # "Jose:jose@x.com,Jeanny:jeanny@y.com"
