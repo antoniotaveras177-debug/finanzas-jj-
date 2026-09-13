@@ -12,6 +12,8 @@ import time
 from datetime import datetime
 from typing import Optional
 
+from datetime import date, timedelta
+
 import pandas as pd
 import gspread
 from google.oauth2.service_account import Credentials
@@ -35,6 +37,7 @@ SHEET_NAMES = {
     "transacciones":  "Transacciones",
     "cuentas":        "Cuentas_y_Tarjetas",
     "presupuesto":    "Presupuesto_Mensual",
+    "validaciones":   "Validaciones_Diarias",
 }
 
 # ID del documento de Google Sheets (se configura en .env o variable de entorno)
@@ -49,6 +52,15 @@ CREDENTIALS_PATH = os.environ.get(
 # Tipos de cuenta: los pasivos acumulan deuda (saldo positivo = se debe dinero).
 TIPOS_PASIVO = ("Tarjeta de Crédito", "Préstamo")
 TIPOS_AHORRO = ("Cuenta de Ahorro", "Fondo Inversión")
+
+# ─── Ciclo financiero ───────────────────────────────────────────────────────
+# El mes financiero de la pareja NO es el mes natural: los sueldos entran entre
+# el 14 y el 29, así que el ciclo va del día 14 de un mes al 13 del siguiente.
+# Se limita a 1..28 para que el día exista en todos los meses (febrero incluido).
+try:
+    DIA_INICIO_CICLO = min(28, max(1, int(os.environ.get("DIA_INICIO_CICLO", "14"))))
+except ValueError:
+    DIA_INICIO_CICLO = 14
 
 # Segundos que se reutiliza una lectura antes de volver a pedirla a la API.
 # Google Sheets permite 60 lecturas por minuto y usuario: sin caché, recargar
@@ -73,6 +85,11 @@ COLS_CUENTAS = [
 
 COLS_PRESUPUESTO = [
     "Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"
+]
+
+# Quién confirmó, y qué día, que sus gastos están completos.
+COLS_VALIDACIONES = [
+    "Fecha", "Responsable", "Estado", "Comentario", "Timestamp"
 ]
 
 
@@ -204,6 +221,7 @@ class GoogleSheetsDB:
             "transacciones": COLS_TRANSACCIONES,
             "cuentas":       COLS_CUENTAS,
             "presupuesto":   COLS_PRESUPUESTO,
+            "validaciones":  COLS_VALIDACIONES,
         }
         try:
             ws = self._spreadsheet.add_worksheet(
@@ -453,6 +471,74 @@ class GoogleSheetsDB:
             return False
 
     # ══════════════════════════════════════════════════════════════════════════
+    #  VALIDACIONES DIARIAS
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def get_validaciones(self, fecha: str = None) -> pd.DataFrame:
+        """
+        Lee el registro de validaciones diarias. Con `fecha` (YYYY-MM-DD),
+        filtra ese día. El filtro se aplica en memoria sobre la caché.
+        """
+        df = self._cache_get("validaciones")
+        if df is None:
+            ws = self._get_worksheet("validaciones")
+            if ws is None:
+                return _empty_df(COLS_VALIDACIONES)
+            try:
+                data = ws.get_all_records(expected_headers=COLS_VALIDACIONES)
+                df = pd.DataFrame(data) if data else _empty_df(COLS_VALIDACIONES)
+                for col in COLS_VALIDACIONES:
+                    if col not in df.columns:
+                        df[col] = ""
+                logger.info(f"Leídas {len(df)} validaciones.")
+                self._cache_set("validaciones", df)
+            except Exception as e:
+                logger.error(f"Error al leer validaciones: {e}")
+                return _empty_df(COLS_VALIDACIONES)
+
+        if fecha:
+            df = df[df["Fecha"].astype(str) == str(fecha)]
+        return df
+
+    def registrar_validacion(self, fecha: str, responsable: str,
+                             estado: str, comentario: str = "") -> bool:
+        """
+        Deja constancia de que `responsable` revisó los gastos de `fecha`.
+
+        Si esa persona ya había validado ese día, se sobrescribe su fila en vez
+        de duplicarla: puede cambiar de opinión (marcar que faltaban gastos y
+        confirmar después de añadirlos).
+        """
+        ws = self._get_worksheet("validaciones")
+        if ws is None:
+            return False
+        try:
+            fila = [str(fecha), str(responsable), str(estado), str(comentario or ""),
+                    datetime.now().strftime("%Y-%m-%d %H:%M:%S")]
+
+            existente = None
+            for indice, registro in enumerate(ws.get_all_records(
+                    expected_headers=COLS_VALIDACIONES)):
+                if (str(registro.get("Fecha")) == str(fecha) and
+                        str(registro.get("Responsable")) == str(responsable)):
+                    existente = indice + 2      # +2: encabezado y base 1
+                    break
+
+            if existente:
+                ws.update(f"A{existente}:E{existente}", [fila])
+                logger.info(f"Validación de {responsable} para {fecha} actualizada.")
+            else:
+                ws.append_row(fila)
+                logger.info(f"Validación de {responsable} para {fecha} registrada.")
+
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
+            return True
+        except Exception as e:
+            logger.error(f"Error al registrar validación: {e}")
+            return False
+
+    # ══════════════════════════════════════════════════════════════════════════
     #  LÓGICA FINANCIERA CALCULADA
     # ══════════════════════════════════════════════════════════════════════════
 
@@ -521,12 +607,13 @@ class GoogleSheetsDB:
             total_ahorro = sum(v["balance"] for v in balances.values() if v["tipo"] in TIPOS_AHORRO)
             disponible   = sum(v["balance"] for v in balances.values() if v["tipo"] == "Cuenta de Ahorro")
 
-            # ── Gasto mes actual ───────────────────────────────────────────
+            # ── Gasto del ciclo financiero en curso (del 14 al 13) ─────────
             gasto_mes = 0.0
             if not df_tx.empty and {"Fecha", "Tipo", "Monto"}.issubset(df_tx.columns):
-                mes_str = datetime.now().strftime("%Y-%m")
+                ini_ciclo, fin_ciclo_str = limites_ciclo()
+                fechas = df_tx["Fecha"].astype(str)
                 mask = (
-                    df_tx["Fecha"].astype(str).str.startswith(mes_str) &
+                    (fechas >= ini_ciclo) & (fechas <= fin_ciclo_str) &
                     (df_tx["Tipo"] == "Egreso")
                 )
                 gasto_mes = float(df_tx.loc[mask, "Monto"].sum())
@@ -675,6 +762,61 @@ class GoogleSheetsDB:
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                       FUNCIONES AUXILIARES                                ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
+
+# ── Ciclo financiero ─────────────────────────────────────────────────────────
+
+def inicio_ciclo(fecha=None) -> date:
+    """
+    Primer día del ciclo financiero que contiene `fecha`.
+
+    Con DIA_INICIO_CICLO=14, el 2026-09-20 cae en el ciclo que empieza el
+    2026-09-14, y el 2026-09-05 en el que empieza el 2026-08-14.
+    """
+    if fecha is None:
+        fecha = date.today()
+    elif isinstance(fecha, datetime):
+        fecha = fecha.date()
+    elif isinstance(fecha, str):
+        try:
+            fecha = datetime.strptime(fecha[:10], "%Y-%m-%d").date()
+        except ValueError:
+            fecha = date.today()
+
+    if fecha.day >= DIA_INICIO_CICLO:
+        return date(fecha.year, fecha.month, DIA_INICIO_CICLO)
+    # Mes anterior
+    anio, mes = (fecha.year - 1, 12) if fecha.month == 1 else (fecha.year, fecha.month - 1)
+    return date(anio, mes, DIA_INICIO_CICLO)
+
+
+def fin_ciclo(inicio: date) -> date:
+    """Último día del ciclo que empieza en `inicio` (el 13 del mes siguiente)."""
+    anio, mes = (inicio.year + 1, 1) if inicio.month == 12 else (inicio.year, inicio.month + 1)
+    return date(anio, mes, DIA_INICIO_CICLO) - timedelta(days=1)
+
+
+def limites_ciclo(fecha=None):
+    """(inicio, fin) del ciclo que contiene `fecha`, como cadenas ISO."""
+    ini = inicio_ciclo(fecha)
+    return ini.isoformat(), fin_ciclo(ini).isoformat()
+
+
+def etiqueta_ciclo(fecha=None) -> str:
+    """
+    Etiqueta 'MM-YYYY' del ciclo, tomada de su mes de INICIO.
+
+    El ciclo 14-sep → 13-oct se etiqueta '09-2026' porque lo financian los
+    sueldos de septiembre, que es como la pareja lo piensa.
+    """
+    ini = inicio_ciclo(fecha)
+    return f"{ini.month:02d}-{ini.year}"
+
+
+def desplazar_ciclos(inicio: date, n: int) -> date:
+    """Devuelve el inicio del ciclo n posiciones después (o antes, si n<0)."""
+    total = inicio.year * 12 + (inicio.month - 1) + n
+    return date(total // 12, total % 12 + 1, DIA_INICIO_CICLO)
+
 
 def _empty_df(columns: list) -> pd.DataFrame:
     """Retorna un DataFrame vacío con las columnas especificadas."""

@@ -19,6 +19,10 @@ google-auth-oauthlib==1.2.0
 pandas
 numpy
 
+# Lectura de facturas (Claude como motor principal, Gemini como respaldo)
+anthropic
+requests
+
 # Utilidades
 python-dotenv==1.0.1
 gunicorn==22.0.0

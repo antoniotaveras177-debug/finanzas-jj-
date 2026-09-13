@@ -6,7 +6,9 @@ Gráficos: Plotly | Base de datos: Google Sheets via gspread
 
 import os
 import logging
-from datetime import datetime
+from datetime import date, datetime, timedelta
+
+import base64
 
 import dash
 from dash import dcc, html, Input, Output, State, callback_context, no_update, dash_table
@@ -15,7 +17,10 @@ import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
 
-from database import db
+from database import (db, DIA_INICIO_CICLO, inicio_ciclo, fin_ciclo,
+                      etiqueta_ciclo, desplazar_ciclos)
+import facturas
+import notificaciones
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -74,6 +79,82 @@ server = app.server  # Flask server para despliegue
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                    ENDPOINTS HTTP (cron externo y correo)                 ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@server.route("/tareas/alerta-diaria", methods=["GET", "POST"])
+def _tarea_alerta_diaria():
+    """
+    Dispara el envío de la alerta diaria. Lo llama un cron externo cada mañana.
+
+    Va protegido por TOKEN_TAREAS para que no lo pueda disparar cualquiera:
+    sin token configurado, el endpoint queda deshabilitado en vez de abierto.
+    """
+    from flask import request, jsonify
+
+    esperado = notificaciones.TOKEN_TAREAS
+    if not esperado:
+        return jsonify({"ok": False,
+                        "error": "TOKEN_TAREAS no está configurado; endpoint deshabilitado."}), 503
+
+    recibido = request.args.get("token") or request.headers.get("X-Token", "")
+    # compare_digest evita filtrar el token por el tiempo de comparación.
+    import hmac as _hmac
+    if not _hmac.compare_digest(str(recibido), str(esperado)):
+        return jsonify({"ok": False, "error": "Token inválido."}), 403
+
+    resultado = notificaciones.enviar_alertas_diarias(db, request.args.get("fecha"))
+    return jsonify(resultado), (200 if resultado.get("ok") else 500)
+
+
+@server.route("/validar")
+def _validar_desde_correo():
+    """Valida en un clic desde el botón del correo (enlace firmado con HMAC)."""
+    from flask import request
+
+    fecha = request.args.get("f", "")
+    responsable = request.args.get("r", "")
+    firma = request.args.get("t", "")
+
+    if not notificaciones.firma_valida(fecha, responsable, firma):
+        return _pagina_validacion(
+            "Enlace no válido",
+            "Este enlace no es válido o fue modificado. Entra a la app y valida desde allí.",
+            "#e74c3c"), 403
+
+    if db.registrar_validacion(fecha, responsable, "completo",
+                               "Validado desde el correo"):
+        return _pagina_validacion(
+            "¡Listo, gracias!",
+            f"{responsable} confirmó que los gastos del {fecha} están completos.",
+            "#2ecc71")
+    return _pagina_validacion(
+        "No se pudo guardar",
+        "Hubo un problema al registrar la validación. Inténtalo desde la app.",
+        "#e74c3c"), 500
+
+
+def _pagina_validacion(titulo: str, mensaje: str, color: str) -> str:
+    """Página simple de confirmación; se abre desde el correo, sin sesión."""
+    destino = notificaciones.APP_URL or "/"
+    return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{titulo} — Finanzas JJ</title></head>
+<body style="margin:0;font-family:'Nunito','Segoe UI',system-ui,sans-serif;
+             background:#f4f6f8;display:flex;align-items:center;
+             justify-content:center;min-height:100vh;padding:16px;">
+  <div style="background:#fff;border-radius:16px;padding:32px;max-width:440px;
+              text-align:center;box-shadow:0 8px 24px rgba(44,62,80,.12);
+              border-top:5px solid {color};">
+    <h1 style="margin:0 0 12px;color:{color};font-size:24px;">{titulo}</h1>
+    <p style="color:#2c3e50;font-size:16px;line-height:1.5;">{mensaje}</p>
+    <a href="{destino}" style="display:inline-block;margin-top:16px;padding:12px 24px;
+       background:#2c3e50;color:#fff;text-decoration:none;border-radius:8px;
+       font-weight:700;">Ir a Finanzas JJ</a>
+  </div></body></html>"""
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                       COMPONENTES REUTILIZABLES                           ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 def crear_filtro_tiempo() -> dbc.Card:
@@ -88,40 +169,89 @@ def crear_filtro_tiempo() -> dbc.Card:
                     dbc.Select(
                         id="filtro-periodo",
                         options=[
-                            {"label": "📅 Mes Actual", "value": "mes_actual"},
-                            {"label": "🗓️ Trimestre Actual", "value": "trimestre_actual"},
-                            {"label": "📆 Año Actual", "value": "anio_actual"},
+                            {"label": "📅 Ciclo Actual", "value": "mes_actual"},
+                            {"label": "🗓️ Trimestre (3 ciclos)", "value": "trimestre_actual"},
+                            {"label": "📆 Año (12 ciclos)", "value": "anio_actual"},
                             {"label": "⏳ Todo el Historial", "value": "todo"},
                         ],
                         value="mes_actual",
                     )
                 ], xs=12, md=4),
             ], align="center"),
+            html.Div(id="rango-activo", className="fw-bold text-primary small mt-2"),
             html.Small(
-                "Afecta a los gráficos, al semáforo y al gasto del período. "
-                "Los saldos de cuentas y el patrimonio siempre muestran el estado actual.",
-                className="text-muted d-block mt-2",
+                [
+                    f"Un «mes» va del día {DIA_INICIO_CICLO} al "
+                    f"{DIA_INICIO_CICLO - 1} del mes siguiente, porque los "
+                    "sueldos entran a mitad de mes. ",
+                    "Afecta a los gráficos, al semáforo y al gasto del período; "
+                    "los saldos de cuentas y el patrimonio siempre muestran el "
+                    "estado actual.",
+                ],
+                className="text-muted d-block",
             ),
         ])
     ], className="shadow-sm mb-4")
 
+# Nombres de mes en español: strftime("%b") depende del idioma del sistema y
+# en Render saldría en inglés.
+MESES_ABREV = ["ene", "feb", "mar", "abr", "may", "jun",
+               "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def fecha_es(f) -> str:
+    """'2026-09-14' -> '14 sep 2026'."""
+    d = date.fromisoformat(str(f)[:10]) if isinstance(f, str) else f
+    return f"{d.day} {MESES_ABREV[d.month - 1]} {d.year}"
+
+
+def ciclo_es(ini) -> str:
+    """Nombre corto del ciclo a partir de su fecha de inicio: 'sep 2026'."""
+    return f"{MESES_ABREV[ini.month - 1]} {ini.year}"
+
+
 def obtener_fechas_filtro(periodo: str):
-    """Convierte la selección del dropdown en fechas de inicio y fin."""
-    hoy = datetime.now()
-    if periodo == "mes_actual":
-        inicio = hoy.replace(day=1).strftime("%Y-%m-%d")
-        mes_sig, anio_sig = (hoy.month % 12) + 1, hoy.year + (1 if hoy.month == 12 else 0)
-        fin = (datetime(anio_sig, mes_sig, 1) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-    elif periodo == "trimestre_actual":
-        q = (hoy.month - 1) // 3 + 1
-        inicio = datetime(hoy.year, 3 * q - 2, 1).strftime("%Y-%m-%d")
-        mes_sig, anio_sig = (3 * q) % 12 + 1, hoy.year + (1 if 3 * q == 12 else 0)
-        fin = (datetime(anio_sig, mes_sig, 1) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    """
+    Convierte la selección del dropdown en fechas de inicio y fin.
+
+    Todo se cuenta por CICLOS FINANCIEROS (del día 14 al 13 del mes siguiente),
+    no por meses naturales: los sueldos entran entre el 14 y el 29, así que los
+    gastos que financian se extienden al mes natural siguiente.
+    """
+    ini_actual = inicio_ciclo()
+    if periodo == "trimestre_actual":
+        # Trimestre natural del mes que etiqueta al ciclo en curso: 3 ciclos.
+        primer_mes = 3 * ((ini_actual.month - 1) // 3)      # 0, 3, 6 o 9
+        primero = desplazar_ciclos(ini_actual, primer_mes - (ini_actual.month - 1))
+        ultimo = desplazar_ciclos(primero, 2)
     elif periodo == "anio_actual":
-        inicio, fin = f"{hoy.year}-01-01", f"{hoy.year}-12-31"
-    else: # todo
-        inicio, fin = "2000-01-01", "2099-12-31"
-    return inicio, fin
+        # Los 12 ciclos etiquetados con el año en curso.
+        primero = desplazar_ciclos(ini_actual, 1 - ini_actual.month)
+        ultimo = desplazar_ciclos(primero, 11)
+    elif periodo == "todo":
+        return "2000-01-01", "2099-12-31"
+    else:  # mes_actual = ciclo en curso
+        primero = ultimo = ini_actual
+    return primero.isoformat(), fin_ciclo(ultimo).isoformat()
+
+
+def etiquetas_ciclos_rango(inicio: str, fin: str):
+    """
+    Etiquetas 'MM-YYYY' de los ciclos que caen dentro del rango.
+
+    El presupuesto se casa por etiqueta exacta, no por rango de meses: un ciclo
+    (14 sep → 13 oct) toca dos meses naturales, así que filtrar por mes
+    arrastraría también el presupuesto de octubre.
+    None = no filtrar (opción "Todo el Historial").
+    """
+    if inicio <= "2000-01-01" and fin >= "2099-12-31":
+        return None
+    actual, ultimo = inicio_ciclo(inicio), inicio_ciclo(fin)
+    etiquetas = []
+    while actual <= ultimo and len(etiquetas) < 600:
+        etiquetas.append(f"{actual.month:02d}-{actual.year}")
+        actual = desplazar_ciclos(actual, 1)
+    return etiquetas
 
 
 # ── Filtro de período: helpers compartidos ───────────────────────────────────
@@ -129,9 +259,9 @@ def obtener_fechas_filtro(periodo: str):
 # recorte los datos exactamente igual.
 
 ETIQUETAS_PERIODO = {
-    "mes_actual":       "Mes Actual",
-    "trimestre_actual": "Trimestre Actual",
-    "anio_actual":      "Año Actual",
+    "mes_actual":       "Ciclo Actual",
+    "trimestre_actual": "Trimestre (3 ciclos)",
+    "anio_actual":      "Año (12 ciclos)",
     "todo":             "Todo el Historial",
 }
 
@@ -151,15 +281,17 @@ def etiqueta_periodo(rango: dict) -> str:
 
 def etiqueta_periodo_corta(rango: dict) -> str:
     """Versión compacta del período, para el centro del donut."""
-    hoy = datetime.now()
     periodo = (rango or {}).get("periodo") or "mes_actual"
+    # Se deriva del ciclo, no del día de hoy: el 13 de septiembre seguimos
+    # dentro del ciclo de agosto.
+    ini = inicio_ciclo((rango or {}).get("inicio"))
     if periodo == "trimestre_actual":
-        return f"T{(hoy.month - 1) // 3 + 1} {hoy.year}"
+        return f"T{(ini.month - 1) // 3 + 1} {ini.year}"
     if periodo == "anio_actual":
-        return str(hoy.year)
+        return str(ini.year)
     if periodo == "todo":
         return "Histórico"
-    return hoy.strftime("%b %Y")
+    return ciclo_es(ini)
 
 
 def df_tx_periodo(txs_data, rango) -> pd.DataFrame:
@@ -177,15 +309,23 @@ def df_tx_periodo(txs_data, rango) -> pd.DataFrame:
 
 
 def df_presup_periodo(presup_data, rango) -> pd.DataFrame:
-    """Líneas de presupuesto cuyo Mes_Anio cae dentro del período seleccionado."""
+    """
+    Líneas de presupuesto de los ciclos incluidos en el período.
+
+    Se casa por etiqueta exacta ('09-2026'). Filtrar por rango de meses sería
+    incorrecto: el ciclo 14 sep → 13 oct toca septiembre Y octubre, así que
+    arrastraría también el presupuesto de octubre.
+    """
     df = pd.DataFrame(presup_data or [])
     if df.empty or "Mes_Anio" not in df.columns:
         return df
     inicio, fin = rango_o_defecto(rango)
-    meses = pd.to_datetime(df["Mes_Anio"], format="%m-%Y", errors="coerce").dt.to_period("M")
-    mask = ((meses >= pd.to_datetime(inicio).to_period("M")) &
-            (meses <= pd.to_datetime(fin).to_period("M")))
-    return df[mask.fillna(False)].copy()
+    etiquetas = (rango or {}).get("etiquetas")
+    if etiquetas is None and not (rango or {}).get("periodo") == "todo":
+        etiquetas = etiquetas_ciclos_rango(inicio, fin)
+    if etiquetas is None:          # "Todo el Historial": no se filtra
+        return df.copy()
+    return df[df["Mes_Anio"].astype(str).isin(etiquetas)].copy()
 
 def kpi_card(titulo: str, valor: str, subtitulo: str, icono: str, color: str) -> dbc.Card:
     """Genera una tarjeta KPI con ícono y valor principal."""
@@ -265,6 +405,45 @@ def crear_navbar() -> dbc.Navbar:
     )
 
 
+def crear_tarjeta_validacion() -> dbc.Card:
+    """Permite validar los gastos de ayer sin salir de la app."""
+    return dbc.Card([
+        dbc.CardHeader([
+            html.I(className="fas fa-clipboard-check me-2 text-success"),
+            html.Strong("Validación diaria "),
+            html.Span(id="fecha-validacion", className="text-muted fw-normal"),
+        ]),
+        dbc.CardBody([
+            dbc.Alert(id="alerta-validacion", is_open=False, dismissable=True,
+                      className="mb-3"),
+            html.Div(id="resumen-validacion"),
+            dbc.Row([
+                dbc.Col([
+                    dbc.Label("¿Quién valida?", html_for="inp-validador"),
+                    dbc.Select(
+                        id="inp-validador",
+                        options=[{"label": r, "value": r} for r in RESPONSABLES],
+                        value=RESPONSABLES[0],
+                    ),
+                ], xs=12, md=4),
+                dbc.Col([
+                    dbc.Label("\u00a0", className="d-none d-md-block"),
+                    html.Div([
+                        dbc.Button([html.I(className="fas fa-check me-2"),
+                                    "Sí, está completo"],
+                                   id="btn-validar-ok", color="success",
+                                   className="me-2 mb-2", n_clicks=0),
+                        dbc.Button([html.I(className="fas fa-pen me-2"),
+                                    "Faltan gastos"],
+                                   id="btn-validar-faltan", color="warning",
+                                   className="mb-2", n_clicks=0),
+                    ]),
+                ], xs=12, md=8),
+            ], align="end"),
+        ]),
+    ], className="shadow-sm mb-4", id="validacion")
+
+
 def crear_seccion_kpis() -> html.Div:
     return html.Div([
         html.H5([html.I(className="fas fa-tachometer-alt me-2"), "DASHBOARD"],
@@ -283,6 +462,23 @@ def crear_formulario() -> dbc.Card:
         dbc.CardBody([
             # Alerta de feedback
             dbc.Alert(id="alerta-formulario", is_open=False, dismissable=True, className="mb-3"),
+
+            # ── Lectura automática de facturas ────────────────────────────
+            dcc.Upload(
+                id="subir-factura",
+                children=html.Div([
+                    html.I(className="fas fa-camera fa-lg me-2 text-primary"),
+                    html.Span("Sube la foto del ticket o recibo ", className="fw-bold"),
+                    html.Span("(o arrástralo aquí)", className="text-muted"),
+                ]),
+                className="zona-factura mb-2",
+                multiple=False,
+                accept="image/*,application/pdf",
+            ),
+            dcc.Loading(
+                html.Div(id="alerta-factura"),
+                type="dot", color="#2ecc71",
+            ),
 
             dbc.Row([
                 # Fila 1: Fecha y Responsable
@@ -525,7 +721,7 @@ def crear_seccion_graficos() -> html.Div:
                 dbc.Card([
                     dbc.CardHeader([
                         html.I(className="fas fa-chart-bar me-2"),
-                        "Ingresos vs. Egresos por Mes ",
+                        "Ingresos vs. Egresos por Ciclo ",
                         html.Span(id="periodo-barras", className="text-muted fw-normal"),
                     ]),
                     dbc.CardBody([
@@ -667,9 +863,13 @@ app.layout = dbc.Container([
     dcc.Store(id="store-rango-fechas"),
     dcc.Store(id="store-presupuesto-crudo"),
     dcc.Store(id="store-categoria-edicion"),
+    dcc.Store(id="store-validaciones"),
     crear_navbar(),
 
     crear_filtro_tiempo(), # NUEVO
+
+    # Validación diaria (gastos del día anterior)
+    crear_tarjeta_validacion(),
 
     # Sección KPIs
     crear_seccion_kpis(),
@@ -767,6 +967,7 @@ app.layout = dbc.Container([
     Output("store-balances", "data"),
     Output("store-cuentas", "data"),
     Output("store-presupuesto-crudo", "data"), # Enviamos la data cruda aquí
+    Output("store-validaciones", "data"),
     Input("intervalo-refresh", "n_intervals"),
     Input("btn-refresh", "n_clicks"),
     Input("btn-refresh-global", "n_clicks"),
@@ -781,6 +982,7 @@ def cargar_datos(n_intervals, n_hist, n_glob):
         df_tx_completo = db.get_transacciones(limit=None)
         df_ctas        = db.get_cuentas()
         df_presup      = db.get_presupuesto()
+        df_valid       = db.get_validaciones()
         balances       = db.calcular_balances(df_tx=df_tx_completo, df_ctas=df_ctas)
 
         return (
@@ -788,10 +990,11 @@ def cargar_datos(n_intervals, n_hist, n_glob):
             balances,
             df_ctas.to_dict("records"),
             df_presup.to_dict("records"),
+            df_valid.to_dict("records"),
         )
     except Exception as e:
         logger.error(f"Error crítico en carga masiva: {e}")
-        return [], {}, [], []
+        return [], {}, [], [], []
 
 
 # ── 2. KPI Cards ─────────────────────────────────────────────────────────────
@@ -907,7 +1110,23 @@ def actualizar_cuentas(cuentas_data):
 def filtrar_fechas_locales(periodo):
     if not periodo: periodo = "mes_actual"
     inicio, fin = obtener_fechas_filtro(periodo)
-    return {"inicio": inicio, "fin": fin, "periodo": periodo}
+    return {"inicio": inicio, "fin": fin, "periodo": periodo,
+            "etiquetas": etiquetas_ciclos_rango(inicio, fin)}
+
+@app.callback(
+    Output("rango-activo", "children"),
+    Input("store-rango-fechas", "data"),
+)
+def mostrar_rango_activo(rango):
+    """Muestra las fechas reales del período: el ciclo no es obvio de memoria."""
+    if not rango or not rango.get("inicio"):
+        return ""
+    if rango.get("periodo") == "todo":
+        return "Todas las transacciones registradas"
+    n = len(rango.get("etiquetas") or [])
+    sufijo = f"  ·  {n} ciclos" if n > 1 else ""
+    return f"Del {fecha_es(rango['inicio'])} al {fecha_es(rango['fin'])}{sufijo}"
+
 
 # ── 5. Guardar transacción (Insertar o Actualizar) ────────────────────────────
 
@@ -998,6 +1217,102 @@ def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
     except Exception as e:
         logger.exception("Error inesperado al guardar la transacción")
         return error(f"❌ Error inesperado: {e}")
+
+
+# ── 5b. Leer una factura y rellenar el formulario ────────────────────────────
+
+@app.callback(
+    Output("alerta-factura", "children"),
+    Output("inp-fecha", "value", allow_duplicate=True),
+    Output("inp-monto", "value", allow_duplicate=True),
+    Output("inp-detalle", "value", allow_duplicate=True),
+    Output("inp-subcategoria", "value", allow_duplicate=True),
+    Output("store-categoria-edicion", "data", allow_duplicate=True),
+    Input("subir-factura", "contents"),
+    State("subir-factura", "filename"),
+    State("inp-tipo", "value"),
+    prevent_initial_call=True,
+)
+def leer_factura(contenido, nombre, tipo):
+    """
+    Extrae los datos de la factura y los deja en el formulario para revisarlos.
+
+    NO guarda nada: el usuario revisa y pulsa «Guardar». Los campos que la
+    factura no traiga se dejan como estaban (no_update), para no borrar lo que
+    ya hubiera escrito a mano.
+    """
+    sin_cambios = (no_update,) * 5
+    if not contenido:
+        return (no_update,) + sin_cambios
+
+    try:
+        cabecera, payload = contenido.split(",", 1)
+        media_type = cabecera.split(";")[0].removeprefix("data:") or ""
+        datos = base64.b64decode(payload)
+    except Exception:
+        logger.exception("No se pudo decodificar el archivo subido")
+        return (_aviso_factura("danger", "No se pudo leer el archivo subido."),) + sin_cambios
+
+    categorias = CATEGORIAS.get(tipo or "Egreso", CATEGORIAS["Egreso"])
+    resultado = facturas.extraer_factura(datos, media_type, categorias)
+
+    if not resultado.get("ok"):
+        return (_aviso_factura("danger", resultado.get("error", "Error desconocido."),
+                               nombre),) + sin_cambios
+
+    d = resultado["datos"]
+    # Solo se rellena lo que la factura realmente contiene.
+    detalle = d["comercio"] or no_update
+    cat_store = ({"categoria": d["categoria"], "n": f"factura-{nombre}"}
+                 if d["categoria"] else no_update)
+
+    resumen = []
+    if d["comercio"]:     resumen.append(("Comercio", d["comercio"]))
+    if d["fecha"]:        resumen.append(("Fecha", d["fecha"]))
+    if d["total"]:        resumen.append(("Total", f"RD$ {d['total']:,.2f}"))
+    if d["categoria"]:    resumen.append(("Categoría", d["categoria"]))
+    if d["subcategoria"]: resumen.append(("Subcategoría", d["subcategoria"]))
+
+    faltantes = [n for n, v in [("fecha", d["fecha"]), ("monto", d["total"])] if not v]
+
+    return (
+        _aviso_factura("success" if not faltantes else "warning", None, nombre,
+                       resumen, resultado["motor"], d["confianza"], faltantes),
+        d["fecha"] or no_update,
+        d["total"] or no_update,
+        detalle,
+        d["subcategoria"] or no_update,
+        cat_store,
+    )
+
+
+def _aviso_factura(color, error=None, nombre=None, resumen=None,
+                   motor=None, confianza=None, faltantes=None):
+    """Tarjeta con lo que se extrajo de la factura (o con el error)."""
+    if error:
+        return dbc.Alert([html.I(className="fas fa-triangle-exclamation me-2"),
+                          html.Strong(f"{nombre}: " if nombre else ""), error],
+                         color=color, dismissable=True, className="mb-3")
+
+    color_conf = {"alta": "success", "media": "warning", "baja": "danger"}[confianza]
+    cuerpo = [
+        html.Div([
+            html.I(className="fas fa-receipt me-2"),
+            html.Strong("Datos leídos de la factura"),
+            dbc.Badge(f"{motor} · confianza {confianza}", color=color_conf,
+                      className="ms-2"),
+        ], className="mb-2"),
+        html.Ul([html.Li([html.Strong(f"{k}: "), v]) for k, v in resumen],
+                className="mb-2 small"),
+    ]
+    if faltantes:
+        cuerpo.append(html.Div(
+            [html.I(className="fas fa-pen me-2"),
+             f"No se pudo leer: {', '.join(faltantes)}. Complétalo abajo."],
+            className="small fw-bold"))
+    cuerpo.append(html.Div("Revisa los datos y pulsa «Guardar Transacción».",
+                           className="small text-muted"))
+    return dbc.Alert(cuerpo, color=color, dismissable=True, className="mb-3")
 
 
 # ── 6. Tabla de transacciones ─────────────────────────────────────────────────
@@ -1178,21 +1493,20 @@ def actualizar_grafico_mensual(txs, rango):
         if df.empty or not {"Fecha", "Tipo", "Monto"}.issubset(df.columns):
             return fig
 
-        # Se agrupa por periodo real en vez de por la etiqueta "%b %Y". El
-        # código anterior ordenaba volviendo a parsear esa etiqueta, algo que
-        # depende del idioma del sistema y dejaba los meses desordenados.
-        df["Periodo"] = pd.to_datetime(df["Fecha"], errors="coerce").dt.to_period("M")
-        df = df[df["Periodo"].notna()]
+        # Se agrupa por CICLO financiero (14 → 13), no por mes natural, para
+        # que las barras cuadren con el resto del dashboard.
+        df["CicloIni"] = df["Fecha"].astype(str).map(inicio_ciclo)
+        df = df[df["CicloIni"].notna()]
 
         pivot = df[df["Tipo"].isin(["Ingreso", "Egreso"])].groupby(
-            ["Periodo", "Tipo"]
+            ["CicloIni", "Tipo"]
         )["Monto"].sum().reset_index()
 
         if pivot.empty:
             return fig
 
-        pivot = pivot.sort_values("Periodo")
-        pivot["Mes"] = pivot["Periodo"].dt.strftime("%b %Y")
+        pivot = pivot.sort_values("CicloIni")
+        pivot["Mes"] = pivot["CicloIni"].map(ciclo_es)
         orden_meses = list(dict.fromkeys(pivot["Mes"]))
 
         fig = go.Figure()
@@ -1210,7 +1524,7 @@ def actualizar_grafico_mensual(txs, rango):
             ))
 
         layout = _layout_base()
-        layout["xaxis"] = dict(layout["xaxis"], title="Mes",
+        layout["xaxis"] = dict(layout["xaxis"], title="Ciclo",
                                categoryorder="array", categoryarray=orden_meses)
         layout["yaxis"] = dict(layout["yaxis"], title="Monto (RD$)")
         fig.update_layout(
@@ -1315,6 +1629,126 @@ def actualizar_semaforo_local(txs_data, presup_data, rango):
         logger.error(f"Error calculando semáforo en memoria: {e}")
         return dbc.Alert(f"❌ Error al procesar semáforo: {str(e)}", color="danger")
 
+# ── 12b. Validación diaria de los gastos de ayer ─────────────────────────────
+
+def fecha_a_validar() -> str:
+    """Siempre se valida el día ANTERIOR: el de hoy aún no ha terminado."""
+    return (date.today() - timedelta(days=1)).isoformat()
+
+
+@app.callback(
+    Output("fecha-validacion", "children"),
+    Output("resumen-validacion", "children"),
+    Input("store-transacciones", "data"),
+    Input("store-validaciones", "data"),
+)
+def mostrar_resumen_validacion(txs_data, validaciones):
+    """Muestra lo registrado ayer y quién ha validado ya."""
+    fecha = fecha_a_validar()
+    etiqueta = f"· {fecha_es(fecha)}"
+
+    df = pd.DataFrame(txs_data or [])
+    if not df.empty and "Fecha" in df.columns:
+        df = df[df["Fecha"].astype(str) == fecha]
+
+    estados = {v.get("Responsable"): v.get("Estado")
+               for v in (validaciones or [])
+               if str(v.get("Fecha")) == fecha}
+
+    insignias = [
+        dbc.Badge(
+            [html.I(className=("fas fa-check me-1" if estados.get(r) == "completo"
+                               else "fas fa-clock me-1")), r],
+            color=("success" if estados.get(r) == "completo"
+                   else "warning" if estados.get(r) else "secondary"),
+            className="me-2",
+        )
+        for r in RESPONSABLES
+    ]
+    pie = html.Div(
+        [html.Small("Ambos deben validar cada día.  ", className="text-muted")] + insignias,
+        className="mt-3")
+
+    if df.empty:
+        return etiqueta, html.Div([
+            dbc.Alert([html.I(className="fas fa-triangle-exclamation me-2"),
+                       "No se registró ningún movimiento ese día. Si gastaron "
+                       "algo, añádelo antes de validar."],
+                      color="warning", className="mb-0"),
+            pie,
+        ])
+
+    df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0)
+    egresos = float(df.loc[df["Tipo"] == "Egreso", "Monto"].sum())
+    ingresos = float(df.loc[df["Tipo"] == "Ingreso", "Monto"].sum())
+
+    filas = [
+        html.Tr([
+            html.Td(r.get("Responsable", "")),
+            html.Td(r.get("Categoria", "")),
+            html.Td(r.get("Detalle", "") or "—", className="text-muted small"),
+            html.Td(f"RD$ {float(r.get('Monto', 0)):,.2f}",
+                    className="text-end fw-bold",
+                    style={"color": "#e74c3c" if r.get("Tipo") == "Egreso" else "#27ae60"}),
+        ])
+        for _, r in df.iterrows()
+    ]
+
+    return etiqueta, html.Div([
+        dbc.Table([
+            html.Thead(html.Tr([html.Th("Quién"), html.Th("Categoría"),
+                                html.Th("Detalle"), html.Th("Monto", className="text-end")])),
+            html.Tbody(filas),
+        ], responsive=True, striped=True, size="sm", className="mb-2"),
+        html.Div([
+            html.Span(f"{len(df)} movimiento(s)  ·  ", className="text-muted small"),
+            html.Strong(f"Egresos: RD$ {egresos:,.2f}", className="text-danger me-3"),
+            html.Strong(f"Ingresos: RD$ {ingresos:,.2f}", className="text-success"),
+        ]),
+        pie,
+    ])
+
+
+@app.callback(
+    Output("alerta-validacion", "children"),
+    Output("alerta-validacion", "color"),
+    Output("alerta-validacion", "is_open"),
+    Output("intervalo-refresh", "n_intervals", allow_duplicate=True),
+    Input("btn-validar-ok", "n_clicks"),
+    Input("btn-validar-faltan", "n_clicks"),
+    State("inp-validador", "value"),
+    State("intervalo-refresh", "n_intervals"),
+    prevent_initial_call=True,
+)
+def registrar_validacion(n_ok, n_faltan, responsable, n_intervals):
+    ctx = callback_context
+    if not ctx.triggered or not responsable:
+        return no_update, no_update, False, no_update
+
+    completo = "btn-validar-ok" in ctx.triggered[0]["prop_id"]
+    fecha = fecha_a_validar()
+    estado = "completo" if completo else "faltan"
+
+    try:
+        exito = db.registrar_validacion(
+            fecha, responsable, estado,
+            "Validado desde la app" if completo else "Marcó que faltaban gastos")
+    except Exception:
+        logger.exception("Error al registrar la validación")
+        exito = False
+
+    if not exito:
+        return ("❌ No se pudo guardar la validación. Inténtalo de nuevo.",
+                "danger", True, no_update)
+
+    if completo:
+        return (f"✅ {responsable} confirmó que los gastos del {fecha_es(fecha)} "
+                f"están completos.", "success", True, (n_intervals or 0) + 1)
+    return (f"✎ Anotado: faltan gastos del {fecha_es(fecha)}. Regístralos en el "
+            f"formulario de abajo y vuelve a validar.", "warning", True,
+            (n_intervals or 0) + 1)
+
+
 # ── 13b. Período activo en los títulos de las tarjetas ───────────────────────
 
 @app.callback(
@@ -1393,7 +1827,7 @@ def guardar_presupuesto(n_clicks, cat, monto, porc, n_intervals):
         return True, "Debes seleccionar una categoría e ingresar un monto.", "warning", no_update
     
     porc = float(porc) if porc else 0.0
-    mes_actual = datetime.now().strftime("%m-%Y")
+    mes_actual = etiqueta_ciclo()   # etiqueta del ciclo en curso, no del mes natural
     
     exito = db.upsert_presupuesto(mes_actual, cat, float(monto), porc)
     if exito:

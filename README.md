@@ -12,6 +12,12 @@ finanzas_pareja/
 │
 ├── app.py                    # Aplicación Dash principal (layout + callbacks)
 ├── database.py               # Módulo CRUD con Google Sheets (gspread + Pandas)
+├── facturas.py               # Lectura de facturas (Claude · Gemini de respaldo)
+├── notificaciones.py         # Alerta diaria por correo
+├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
+│
+├── tests/                    # Pruebas automáticas (pytest)
+├── .github/workflows/        # CI: se ejecutan en cada push y pull request
 ├── requirements.txt          # Dependencias Python
 ├── Dockerfile                # Imagen Docker lista para producción
 ├── docker-compose.yml        # Orquestación de servicios
@@ -38,6 +44,9 @@ finanzas_pareja/
    | `Transacciones` | ID_Tx, Fecha, Responsable, Tipo, Categoria, Subcategoria, Cuenta_Origen, Detalle, Monto |
    | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial |
    | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
+   | `Validaciones_Diarias` | Fecha, Responsable, Estado, Comentario, Timestamp |
+
+   La hoja `Validaciones_Diarias` se crea sola la primera vez que se usa.
 
 2. **Crear un proyecto en Google Cloud Console** → https://console.cloud.google.com
 
@@ -71,6 +80,91 @@ cp .env.example .env
 | `GOOGLE_CREDENTIALS_JSON` | Contenido completo del JSON, para producción (Render). Tiene prioridad sobre el archivo |
 | `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
 | `CACHE_TTL_SEGUNDOS` | Segundos de caché de lecturas (por defecto 30; `0` la desactiva) |
+| `DIA_INICIO_CICLO` | Día en que arranca el ciclo financiero (por defecto 14; rango 1–28) |
+| `ANTHROPIC_API_KEY` | Motor principal de lectura de facturas ([consola](https://console.anthropic.com)) |
+| `GEMINI_API_KEY` | Motor de respaldo, con capa gratuita ([AI Studio](https://aistudio.google.com/apikey)) |
+| `MODELO_ANTHROPIC` / `MODELO_GEMINI` | Modelos a usar (por defecto `claude-opus-5` y `gemini-2.0-flash`) |
+| `MAX_BYTES_FACTURA` | Tamaño máximo del archivo subido (por defecto 5 MB) |
+| `SMTP_USER` / `SMTP_PASSWORD` | Cuenta de Gmail y **contraseña de aplicación** para la alerta diaria |
+| `CORREOS_RESPONSABLES` | `Jose:jose@x.com,Jeanny:jeanny@y.com` |
+| `APP_URL` | URL pública de la app, para los enlaces del correo |
+| `TOKEN_TAREAS` | Protege `/tareas/alerta-diaria`. Sin él el endpoint queda deshabilitado |
+| `SECRETO_VALIDACION` | Firma los enlaces de validación (por defecto, `SMTP_PASSWORD`) |
+
+### Alerta diaria para validar los gastos
+
+Cada mañana la app envía a Jose y a Jeanny un correo con **lo que quedó
+registrado el día anterior** y les pide confirmar que está completo. **Ambos
+validan por separado**; a quien ya validó ese día no se le vuelve a escribir.
+
+El correo trae dos botones:
+
+| Botón | Qué hace |
+|-------|----------|
+| ✓ Sí, está completo | Registra la validación en un clic, sin entrar a la app |
+| ✎ Faltan gastos | Lleva a la app para añadir lo que falte |
+
+También se puede validar desde la tarjeta **Validación diaria** del dashboard.
+
+Los enlaces del correo van **firmados con HMAC**, así que nadie puede validar
+en nombre de otro conociendo la URL.
+
+#### Programar el envío
+
+El envío lo dispara una llamada HTTP, no un temporizador interno (en el plan
+gratuito de Render el servicio se duerme y un temporizador no llegaría a
+ejecutarse; la llamada externa además lo despierta).
+
+1. Define `TOKEN_TAREAS` con una cadena larga y aleatoria.
+2. En un cron gratuito como [cron-job.org](https://cron-job.org), programa una
+   llamada diaria a:
+
+   ```
+   https://TU-APP.onrender.com/tareas/alerta-diaria?token=TU_TOKEN
+   ```
+
+Añade `&fecha=2026-09-12` para reenviar el resumen de un día concreto.
+
+**Sin `TOKEN_TAREAS` el endpoint responde 503 y queda deshabilitado**, para que
+no quede abierto por descuido.
+
+### Lectura automática de facturas
+
+Sube la foto de un ticket de súper o un recibo de servicios (JPG, PNG, WEBP o
+PDF) y la app extrae comercio, fecha, total, categoría y subcategoría, y
+**deja el formulario relleno para que lo revises**. No guarda nada por su
+cuenta: tú confirmas con «Guardar Transacción».
+
+**Solo se rellena lo que la factura contiene.** Si no se lee la fecha o el
+total, esos campos se dejan intactos y el aviso te indica qué completar a mano.
+
+Dos motores, con respaldo automático:
+
+| Orden | Motor | Variable | Notas |
+|-------|-------|----------|-------|
+| 1º | Claude | `ANTHROPIC_API_KEY` | Mejor con tickets térmicos arrugados; se paga por uso |
+| 2º | Gemini | `GEMINI_API_KEY` | Respaldo con capa gratuita; entra si el primero falla o no está configurado |
+
+Basta con configurar uno. Si no hay ninguno, la app lo dice y sigues digitando
+a mano con normalidad.
+
+### Ciclo financiero: del día 14 al 13
+
+El «mes» de esta app **no es el mes natural**. Los sueldos entran entre el 14 y
+el 29, así que los gastos que financian se extienden al mes natural siguiente.
+Por eso un ciclo va **del día 14 al día 13 del mes siguiente**.
+
+| Ciclo | Va de | A | Etiqueta (`Mes_Anio`) |
+|-------|-------|---|----------------------|
+| Septiembre | 14 sep 2026 | 13 oct 2026 | `09-2026` |
+| Octubre | 14 oct 2026 | 13 nov 2026 | `10-2026` |
+
+Cada ciclo se etiqueta con **su mes de inicio**, que es el mes cuyos sueldos lo
+financian. Un gasto del 5 de octubre pertenece al ciclo `09-2026`.
+
+Esto afecta al filtro del dashboard (ciclo / 3 ciclos / 12 ciclos), al gráfico
+de barras, al semáforo, al gasto del período y a la etiqueta con la que se
+guarda el presupuesto. El día de inicio se cambia con `DIA_INICIO_CICLO`.
 
 ### Caché de lecturas y cuota de Google Sheets
 
@@ -223,6 +317,32 @@ de flujo y se recortan al período elegido.
 - ✅ Reconexión automática a Google Sheets si la sesión expira
 
 ---
+
+## 🧪 Pruebas
+
+```bash
+pip install pytest
+python -m pytest tests/ -v
+```
+
+**114 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
+
+Se ejecutan solas en cada push y cada pull request
+(`.github/workflows/pruebas.yml`), en dos trabajos:
+
+| Trabajo | Qué comprueba |
+|---------|---------------|
+| `pruebas` | `pyflakes` + las 114 pruebas en Python 3.11 |
+| `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
+
+El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
+13, una prueba escrita con fechas fijas puede pasar hoy y **fallar dentro de
+dos semanas**, cuando «hoy» cruce la frontera del ciclo. Moviendo esa frontera
+se detectan esas pruebas antes de que se vuelvan un misterio.
+
+Por eso las pruebas **nunca escriben una fecha a mano**: usan
+`dia_de_ciclo()` de `conftest.py`, que las sitúa relativas al ciclo en curso.
 
 ## 📞 Soporte
 

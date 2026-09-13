@@ -262,3 +262,31 @@ footer .small, footer p {
         background: #fff;
     }
 }
+
+/* ── 10. Zona de carga de facturas ───────────────────────────────────────── */
+
+.zona-factura {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 4.5rem;
+    padding: 0.75rem 1rem;
+    text-align: center;
+    border: 2px dashed rgba(44, 62, 80, 0.25);
+    border-radius: var(--jj-radio);
+    background-color: rgba(46, 204, 113, 0.04);
+    cursor: pointer;
+    transition: border-color var(--jj-transicion),
+                background-color var(--jj-transicion);
+}
+
+.zona-factura:hover {
+    border-color: var(--jj-verde);
+    background-color: rgba(46, 204, 113, 0.1);
+}
+
+@media (max-width: 575.98px) {
+    .zona-factura {
+        min-height: 5.5rem;   /* objetivo táctil cómodo para el dedo */
+    }
+}
