@@ -12,6 +12,12 @@ finanzas_pareja/
 │
 ├── app.py                    # Aplicación Dash principal (layout + callbacks)
 ├── database.py               # Módulo CRUD con Google Sheets (gspread + Pandas)
+├── facturas.py               # Lectura de facturas (Claude · Gemini de respaldo)
+├── notificaciones.py         # Alerta diaria por correo
+├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
+│
+├── tests/                    # Pruebas automáticas (pytest)
+├── .github/workflows/        # CI: se ejecutan en cada push y pull request
 ├── requirements.txt          # Dependencias Python
 ├── Dockerfile                # Imagen Docker lista para producción
 ├── docker-compose.yml        # Orquestación de servicios
@@ -311,6 +317,32 @@ de flujo y se recortan al período elegido.
 - ✅ Reconexión automática a Google Sheets si la sesión expira
 
 ---
+
+## 🧪 Pruebas
+
+```bash
+pip install pytest
+python -m pytest tests/ -v
+```
+
+**114 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
+
+Se ejecutan solas en cada push y cada pull request
+(`.github/workflows/pruebas.yml`), en dos trabajos:
+
+| Trabajo | Qué comprueba |
+|---------|---------------|
+| `pruebas` | `pyflakes` + las 114 pruebas en Python 3.11 |
+| `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
+
+El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
+13, una prueba escrita con fechas fijas puede pasar hoy y **fallar dentro de
+dos semanas**, cuando «hoy» cruce la frontera del ciclo. Moviendo esa frontera
+se detectan esas pruebas antes de que se vuelvan un misterio.
+
+Por eso las pruebas **nunca escriben una fecha a mano**: usan
+`dia_de_ciclo()` de `conftest.py`, que las sitúa relativas al ciclo en curso.
 
 ## 📞 Soporte
 

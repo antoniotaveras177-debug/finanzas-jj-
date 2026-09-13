@@ -1,0 +1,122 @@
+"""El filtro de período debe mover todo el dashboard de forma coherente."""
+
+import pytest
+
+from conftest import dia_de_ciclo, etiqueta_de_ciclo, textos
+
+# Un gasto en cada ciclo: el actual, el anterior, uno del mismo año y uno viejo.
+TRANSACCIONES = [
+    {"Fecha": dia_de_ciclo(1),       "Tipo": "Egreso",  "Categoria": "Hogar",        "Monto": 1000.0},
+    {"Fecha": dia_de_ciclo(1),       "Tipo": "Ingreso", "Categoria": "Salario",      "Monto": 50000.0},
+    {"Fecha": dia_de_ciclo(1, -1),   "Tipo": "Egreso",  "Categoria": "Transporte",   "Monto": 200.0},
+    {"Fecha": dia_de_ciclo(1, -5),   "Tipo": "Egreso",  "Categoria": "Alimentación", "Monto": 30.0},
+    {"Fecha": dia_de_ciclo(1, -14),  "Tipo": "Egreso",  "Categoria": "Salud",        "Monto": 4.0},
+]
+PRESUPUESTO = [
+    {"Mes_Anio": etiqueta_de_ciclo(0),  "Categoria": "Hogar",
+     "Presupuesto_Asignado": 5000, "Porcentaje_Tope": 0},
+    {"Mes_Anio": etiqueta_de_ciclo(-1), "Categoria": "Transporte",
+     "Presupuesto_Asignado": 3000, "Porcentaje_Tope": 0},
+]
+BALANCES = {"balances": {}, "deuda_tc": 7777.0, "total_ahorro": 8888.0,
+            "disponible": 9999.0, "gasto_mes": 1000.0}
+
+
+@pytest.mark.parametrize("periodo, gasto", [
+    ("mes_actual", 1000.0),        # solo el ciclo en curso
+    ("trimestre_actual", 1200.0),  # + el ciclo anterior
+    ("anio_actual", 1230.0),       # + uno de hace cinco ciclos
+    ("todo", 1234.0),              # + el de hace más de un año
+])
+def test_el_kpi_de_gasto_sigue_al_periodo(app_mod, periodo, gasto):
+    rango = app_mod.filtrar_fechas_locales(periodo)
+    tarjetas = app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, TRANSACCIONES, rango)
+    assert f"{gasto:,.2f}" in textos(tarjetas[3])
+
+
+def test_los_saldos_no_dependen_del_filtro(app_mod):
+    # Son magnitudes de stock: el saldo del banco no cambia por mirar otro mes.
+    def saldos(periodo):
+        rango = app_mod.filtrar_fechas_locales(periodo)
+        tarjetas = app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, TRANSACCIONES, rango)
+        return [textos(t) for t in tarjetas[:3]]
+
+    assert saldos("mes_actual") == saldos("todo")
+
+
+@pytest.mark.parametrize("periodo, categorias", [
+    ("mes_actual", {"Hogar"}),
+    ("trimestre_actual", {"Hogar", "Transporte"}),
+    ("anio_actual", {"Hogar", "Transporte", "Alimentación"}),
+    ("todo", {"Hogar", "Transporte", "Alimentación", "Salud"}),
+])
+def test_el_donut_sigue_al_periodo(app_mod, periodo, categorias):
+    # Antes estaba fijo al mes en curso e ignoraba el filtro.
+    rango = app_mod.filtrar_fechas_locales(periodo)
+    figura = app_mod.actualizar_donut(TRANSACCIONES, rango)
+    assert set(figura.data[0].labels) == categorias
+
+
+@pytest.mark.parametrize("periodo, ciclos", [
+    ("mes_actual", 1), ("trimestre_actual", 2), ("anio_actual", 3), ("todo", 4),
+])
+def test_el_grafico_de_barras_agrupa_por_ciclo(app_mod, periodo, ciclos):
+    rango = app_mod.filtrar_fechas_locales(periodo)
+    figura = app_mod.actualizar_grafico_mensual(TRANSACCIONES, rango)
+
+    etiquetas = set()
+    for traza in figura.data:
+        if traza.x is not None:
+            etiquetas.update(traza.x)
+    assert len(etiquetas) == ciclos
+    # Rotuladas en español, no en el idioma del sistema.
+    assert all(e.split()[0] in app_mod.MESES_ABREV for e in etiquetas)
+
+
+def test_el_semaforo_usa_el_mismo_recorte(app_mod, db_doble):
+    rango = app_mod.filtrar_fechas_locales("mes_actual")
+    tabla = app_mod.actualizar_semaforo_local(TRANSACCIONES, PRESUPUESTO, rango)
+    texto = textos(tabla)
+    assert "Hogar" in texto and "Transporte" not in texto
+
+
+def test_sin_presupuesto_asignado_el_consumo_es_cero(db_doble):
+    import pandas as pd
+    # Antes se dividía entre 1 y salían porcentajes disparatados (900000%).
+    resultado = db_doble.calcular_presupuesto_vs_real(
+        pd.DataFrame(TRANSACCIONES),
+        pd.DataFrame([{"Mes_Anio": etiqueta_de_ciclo(0), "Categoria": "Hogar",
+                       "Presupuesto_Asignado": 0, "Porcentaje_Tope": 0}]),
+    )
+    assert resultado["Pct_Consumido"].iloc[0] == 0.0
+
+
+def test_un_presupuesto_sin_columna_de_tope_no_revienta(app_mod):
+    antiguo = [{"Mes_Anio": etiqueta_de_ciclo(0), "Categoria": "Hogar",
+                "Presupuesto_Asignado": 10000}]
+    rango = app_mod.filtrar_fechas_locales("mes_actual")
+    assert app_mod.actualizar_semaforo_local(TRANSACCIONES, antiguo, rango) is not None
+
+
+@pytest.mark.parametrize("periodo, etiqueta", [
+    ("mes_actual", "Ciclo Actual"), ("trimestre_actual", "Trimestre (3 ciclos)"),
+    ("anio_actual", "Año (12 ciclos)"), ("todo", "Todo el Historial"),
+])
+def test_los_titulos_reflejan_el_periodo(app_mod, periodo, etiqueta):
+    rango = app_mod.filtrar_fechas_locales(periodo)
+    assert all(etiqueta in t for t in app_mod.actualizar_titulos_periodo(rango))
+
+
+@pytest.mark.parametrize("datos", [
+    None, [], [{"Fecha": None, "Tipo": "Egreso", "Categoria": "X", "Monto": 1}],
+])
+def test_datos_incompletos_no_rompen_el_dashboard(app_mod, datos):
+    rango = app_mod.filtrar_fechas_locales("todo")
+    assert app_mod.actualizar_donut(datos, rango) is not None
+    assert app_mod.actualizar_grafico_mensual(datos, rango) is not None
+    assert len(app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, datos, rango)) == 4
+
+
+def test_sin_rango_seleccionado_se_asume_el_ciclo_en_curso(app_mod):
+    assert len(app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, TRANSACCIONES, None)) == 4
+    assert app_mod.actualizar_donut(TRANSACCIONES, None) is not None
