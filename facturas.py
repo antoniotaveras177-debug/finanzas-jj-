@@ -29,7 +29,10 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 MODELO_ANTHROPIC = os.environ.get("MODELO_ANTHROPIC", "claude-opus-5")
-MODELO_GEMINI = os.environ.get("MODELO_GEMINI", "gemini-2.0-flash")
+# Google retira identificadores de modelo cada cierto tiempo y responde 404
+# indicando el sustituto. Si eso pasa, basta con definir MODELO_GEMINI en el
+# entorno con el que indique el mensaje de error, sin tocar el código.
+MODELO_GEMINI = os.environ.get("MODELO_GEMINI", "gemini-3.6-flash")
 
 # Tipos aceptados y tamaño máximo del archivo subido.
 TIPOS_ACEPTADOS = {

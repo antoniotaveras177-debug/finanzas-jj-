@@ -83,7 +83,7 @@ cp .env.example .env
 | `DIA_INICIO_CICLO` | Día en que arranca el ciclo financiero (por defecto 14; rango 1–28) |
 | `ANTHROPIC_API_KEY` | Motor principal de lectura de facturas ([consola](https://console.anthropic.com)) |
 | `GEMINI_API_KEY` | Motor de respaldo, con capa gratuita ([AI Studio](https://aistudio.google.com/apikey)) |
-| `MODELO_ANTHROPIC` / `MODELO_GEMINI` | Modelos a usar (por defecto `claude-opus-5` y `gemini-2.0-flash`) |
+| `MODELO_ANTHROPIC` / `MODELO_GEMINI` | Modelos a usar (por defecto `claude-opus-5` y `gemini-3.6-flash`) |
 | `MAX_BYTES_FACTURA` | Tamaño máximo del archivo subido (por defecto 5 MB) |
 | `SMTP_HOST` / `SMTP_PORT` | Servidor de correo saliente (por defecto `smtp.gmail.com` y `587`) |
 | `SMTP_USER` / `SMTP_PASSWORD` | Usuario y contraseña del servidor de correo |
