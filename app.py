@@ -6,7 +6,7 @@ Gráficos: Plotly | Base de datos: Google Sheets via gspread
 
 import os
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import base64
 
@@ -20,6 +20,7 @@ import pandas as pd
 from database import (db, DIA_INICIO_CICLO, inicio_ciclo, fin_ciclo,
                       etiqueta_ciclo, desplazar_ciclos)
 import facturas
+import notificaciones
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -75,6 +76,82 @@ app = dash.Dash(
 )
 
 server = app.server  # Flask server para despliegue
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                    ENDPOINTS HTTP (cron externo y correo)                 ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@server.route("/tareas/alerta-diaria", methods=["GET", "POST"])
+def _tarea_alerta_diaria():
+    """
+    Dispara el envío de la alerta diaria. Lo llama un cron externo cada mañana.
+
+    Va protegido por TOKEN_TAREAS para que no lo pueda disparar cualquiera:
+    sin token configurado, el endpoint queda deshabilitado en vez de abierto.
+    """
+    from flask import request, jsonify
+
+    esperado = notificaciones.TOKEN_TAREAS
+    if not esperado:
+        return jsonify({"ok": False,
+                        "error": "TOKEN_TAREAS no está configurado; endpoint deshabilitado."}), 503
+
+    recibido = request.args.get("token") or request.headers.get("X-Token", "")
+    # compare_digest evita filtrar el token por el tiempo de comparación.
+    import hmac as _hmac
+    if not _hmac.compare_digest(str(recibido), str(esperado)):
+        return jsonify({"ok": False, "error": "Token inválido."}), 403
+
+    resultado = notificaciones.enviar_alertas_diarias(db, request.args.get("fecha"))
+    return jsonify(resultado), (200 if resultado.get("ok") else 500)
+
+
+@server.route("/validar")
+def _validar_desde_correo():
+    """Valida en un clic desde el botón del correo (enlace firmado con HMAC)."""
+    from flask import request
+
+    fecha = request.args.get("f", "")
+    responsable = request.args.get("r", "")
+    firma = request.args.get("t", "")
+
+    if not notificaciones.firma_valida(fecha, responsable, firma):
+        return _pagina_validacion(
+            "Enlace no válido",
+            "Este enlace no es válido o fue modificado. Entra a la app y valida desde allí.",
+            "#e74c3c"), 403
+
+    if db.registrar_validacion(fecha, responsable, "completo",
+                               "Validado desde el correo"):
+        return _pagina_validacion(
+            "¡Listo, gracias!",
+            f"{responsable} confirmó que los gastos del {fecha} están completos.",
+            "#2ecc71")
+    return _pagina_validacion(
+        "No se pudo guardar",
+        "Hubo un problema al registrar la validación. Inténtalo desde la app.",
+        "#e74c3c"), 500
+
+
+def _pagina_validacion(titulo: str, mensaje: str, color: str) -> str:
+    """Página simple de confirmación; se abre desde el correo, sin sesión."""
+    destino = notificaciones.APP_URL or "/"
+    return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{titulo} — Finanzas JJ</title></head>
+<body style="margin:0;font-family:'Nunito','Segoe UI',system-ui,sans-serif;
+             background:#f4f6f8;display:flex;align-items:center;
+             justify-content:center;min-height:100vh;padding:16px;">
+  <div style="background:#fff;border-radius:16px;padding:32px;max-width:440px;
+              text-align:center;box-shadow:0 8px 24px rgba(44,62,80,.12);
+              border-top:5px solid {color};">
+    <h1 style="margin:0 0 12px;color:{color};font-size:24px;">{titulo}</h1>
+    <p style="color:#2c3e50;font-size:16px;line-height:1.5;">{mensaje}</p>
+    <a href="{destino}" style="display:inline-block;margin-top:16px;padding:12px 24px;
+       background:#2c3e50;color:#fff;text-decoration:none;border-radius:8px;
+       font-weight:700;">Ir a Finanzas JJ</a>
+  </div></body></html>"""
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -326,6 +403,45 @@ def crear_navbar() -> dbc.Navbar:
         className="mb-4 shadow",
         sticky="top",
     )
+
+
+def crear_tarjeta_validacion() -> dbc.Card:
+    """Permite validar los gastos de ayer sin salir de la app."""
+    return dbc.Card([
+        dbc.CardHeader([
+            html.I(className="fas fa-clipboard-check me-2 text-success"),
+            html.Strong("Validación diaria "),
+            html.Span(id="fecha-validacion", className="text-muted fw-normal"),
+        ]),
+        dbc.CardBody([
+            dbc.Alert(id="alerta-validacion", is_open=False, dismissable=True,
+                      className="mb-3"),
+            html.Div(id="resumen-validacion"),
+            dbc.Row([
+                dbc.Col([
+                    dbc.Label("¿Quién valida?", html_for="inp-validador"),
+                    dbc.Select(
+                        id="inp-validador",
+                        options=[{"label": r, "value": r} for r in RESPONSABLES],
+                        value=RESPONSABLES[0],
+                    ),
+                ], xs=12, md=4),
+                dbc.Col([
+                    dbc.Label("\u00a0", className="d-none d-md-block"),
+                    html.Div([
+                        dbc.Button([html.I(className="fas fa-check me-2"),
+                                    "Sí, está completo"],
+                                   id="btn-validar-ok", color="success",
+                                   className="me-2 mb-2", n_clicks=0),
+                        dbc.Button([html.I(className="fas fa-pen me-2"),
+                                    "Faltan gastos"],
+                                   id="btn-validar-faltan", color="warning",
+                                   className="mb-2", n_clicks=0),
+                    ]),
+                ], xs=12, md=8),
+            ], align="end"),
+        ]),
+    ], className="shadow-sm mb-4", id="validacion")
 
 
 def crear_seccion_kpis() -> html.Div:
@@ -747,9 +863,13 @@ app.layout = dbc.Container([
     dcc.Store(id="store-rango-fechas"),
     dcc.Store(id="store-presupuesto-crudo"),
     dcc.Store(id="store-categoria-edicion"),
+    dcc.Store(id="store-validaciones"),
     crear_navbar(),
 
     crear_filtro_tiempo(), # NUEVO
+
+    # Validación diaria (gastos del día anterior)
+    crear_tarjeta_validacion(),
 
     # Sección KPIs
     crear_seccion_kpis(),
@@ -847,6 +967,7 @@ app.layout = dbc.Container([
     Output("store-balances", "data"),
     Output("store-cuentas", "data"),
     Output("store-presupuesto-crudo", "data"), # Enviamos la data cruda aquí
+    Output("store-validaciones", "data"),
     Input("intervalo-refresh", "n_intervals"),
     Input("btn-refresh", "n_clicks"),
     Input("btn-refresh-global", "n_clicks"),
@@ -861,6 +982,7 @@ def cargar_datos(n_intervals, n_hist, n_glob):
         df_tx_completo = db.get_transacciones(limit=None)
         df_ctas        = db.get_cuentas()
         df_presup      = db.get_presupuesto()
+        df_valid       = db.get_validaciones()
         balances       = db.calcular_balances(df_tx=df_tx_completo, df_ctas=df_ctas)
 
         return (
@@ -868,10 +990,11 @@ def cargar_datos(n_intervals, n_hist, n_glob):
             balances,
             df_ctas.to_dict("records"),
             df_presup.to_dict("records"),
+            df_valid.to_dict("records"),
         )
     except Exception as e:
         logger.error(f"Error crítico en carga masiva: {e}")
-        return [], {}, [], []
+        return [], {}, [], [], []
 
 
 # ── 2. KPI Cards ─────────────────────────────────────────────────────────────
@@ -1505,6 +1628,126 @@ def actualizar_semaforo_local(txs_data, presup_data, rango):
     except Exception as e:
         logger.error(f"Error calculando semáforo en memoria: {e}")
         return dbc.Alert(f"❌ Error al procesar semáforo: {str(e)}", color="danger")
+
+# ── 12b. Validación diaria de los gastos de ayer ─────────────────────────────
+
+def fecha_a_validar() -> str:
+    """Siempre se valida el día ANTERIOR: el de hoy aún no ha terminado."""
+    return (date.today() - timedelta(days=1)).isoformat()
+
+
+@app.callback(
+    Output("fecha-validacion", "children"),
+    Output("resumen-validacion", "children"),
+    Input("store-transacciones", "data"),
+    Input("store-validaciones", "data"),
+)
+def mostrar_resumen_validacion(txs_data, validaciones):
+    """Muestra lo registrado ayer y quién ha validado ya."""
+    fecha = fecha_a_validar()
+    etiqueta = f"· {fecha_es(fecha)}"
+
+    df = pd.DataFrame(txs_data or [])
+    if not df.empty and "Fecha" in df.columns:
+        df = df[df["Fecha"].astype(str) == fecha]
+
+    estados = {v.get("Responsable"): v.get("Estado")
+               for v in (validaciones or [])
+               if str(v.get("Fecha")) == fecha}
+
+    insignias = [
+        dbc.Badge(
+            [html.I(className=("fas fa-check me-1" if estados.get(r) == "completo"
+                               else "fas fa-clock me-1")), r],
+            color=("success" if estados.get(r) == "completo"
+                   else "warning" if estados.get(r) else "secondary"),
+            className="me-2",
+        )
+        for r in RESPONSABLES
+    ]
+    pie = html.Div(
+        [html.Small("Ambos deben validar cada día.  ", className="text-muted")] + insignias,
+        className="mt-3")
+
+    if df.empty:
+        return etiqueta, html.Div([
+            dbc.Alert([html.I(className="fas fa-triangle-exclamation me-2"),
+                       "No se registró ningún movimiento ese día. Si gastaron "
+                       "algo, añádelo antes de validar."],
+                      color="warning", className="mb-0"),
+            pie,
+        ])
+
+    df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0)
+    egresos = float(df.loc[df["Tipo"] == "Egreso", "Monto"].sum())
+    ingresos = float(df.loc[df["Tipo"] == "Ingreso", "Monto"].sum())
+
+    filas = [
+        html.Tr([
+            html.Td(r.get("Responsable", "")),
+            html.Td(r.get("Categoria", "")),
+            html.Td(r.get("Detalle", "") or "—", className="text-muted small"),
+            html.Td(f"RD$ {float(r.get('Monto', 0)):,.2f}",
+                    className="text-end fw-bold",
+                    style={"color": "#e74c3c" if r.get("Tipo") == "Egreso" else "#27ae60"}),
+        ])
+        for _, r in df.iterrows()
+    ]
+
+    return etiqueta, html.Div([
+        dbc.Table([
+            html.Thead(html.Tr([html.Th("Quién"), html.Th("Categoría"),
+                                html.Th("Detalle"), html.Th("Monto", className="text-end")])),
+            html.Tbody(filas),
+        ], responsive=True, striped=True, size="sm", className="mb-2"),
+        html.Div([
+            html.Span(f"{len(df)} movimiento(s)  ·  ", className="text-muted small"),
+            html.Strong(f"Egresos: RD$ {egresos:,.2f}", className="text-danger me-3"),
+            html.Strong(f"Ingresos: RD$ {ingresos:,.2f}", className="text-success"),
+        ]),
+        pie,
+    ])
+
+
+@app.callback(
+    Output("alerta-validacion", "children"),
+    Output("alerta-validacion", "color"),
+    Output("alerta-validacion", "is_open"),
+    Output("intervalo-refresh", "n_intervals", allow_duplicate=True),
+    Input("btn-validar-ok", "n_clicks"),
+    Input("btn-validar-faltan", "n_clicks"),
+    State("inp-validador", "value"),
+    State("intervalo-refresh", "n_intervals"),
+    prevent_initial_call=True,
+)
+def registrar_validacion(n_ok, n_faltan, responsable, n_intervals):
+    ctx = callback_context
+    if not ctx.triggered or not responsable:
+        return no_update, no_update, False, no_update
+
+    completo = "btn-validar-ok" in ctx.triggered[0]["prop_id"]
+    fecha = fecha_a_validar()
+    estado = "completo" if completo else "faltan"
+
+    try:
+        exito = db.registrar_validacion(
+            fecha, responsable, estado,
+            "Validado desde la app" if completo else "Marcó que faltaban gastos")
+    except Exception:
+        logger.exception("Error al registrar la validación")
+        exito = False
+
+    if not exito:
+        return ("❌ No se pudo guardar la validación. Inténtalo de nuevo.",
+                "danger", True, no_update)
+
+    if completo:
+        return (f"✅ {responsable} confirmó que los gastos del {fecha_es(fecha)} "
+                f"están completos.", "success", True, (n_intervals or 0) + 1)
+    return (f"✎ Anotado: faltan gastos del {fecha_es(fecha)}. Regístralos en el "
+            f"formulario de abajo y vuelve a validar.", "warning", True,
+            (n_intervals or 0) + 1)
+
 
 # ── 13b. Período activo en los títulos de las tarjetas ───────────────────────
 

@@ -1,0 +1,322 @@
+"""
+notificaciones.py - Alerta diaria por correo para validar los gastos del día anterior.
+
+Cada mañana se envía a Jose y a Jeanny un resumen de lo registrado ayer y se
+les pide confirmar que está completo. Cada uno valida por su cuenta.
+
+El correo trae dos botones:
+  • "Sí, está completo"  → enlace firmado que registra la validación en un clic
+  • "Faltan gastos"      → lleva a la app para añadir lo que falte
+
+Los enlaces van firmados con HMAC para que nadie pueda validar en nombre de
+otro conociendo solo la URL.
+"""
+
+import os
+import hmac
+import smtplib
+import hashlib
+import logging
+from datetime import date, timedelta
+from email.message import EmailMessage
+from email.utils import formataddr
+
+logger = logging.getLogger(__name__)
+
+# ─── Configuración (todo por entorno) ────────────────────────────────────────
+SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+SMTP_USER = os.environ.get("SMTP_USER", "").strip()
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "").strip()
+REMITENTE_NOMBRE = os.environ.get("REMITENTE_NOMBRE", "Finanzas JJ")
+
+# "Jose:jose@x.com,Jeanny:jeanny@y.com"
+CORREOS_RAW = os.environ.get("CORREOS_RESPONSABLES", "")
+
+APP_URL = os.environ.get("APP_URL", "").rstrip("/")
+TOKEN_TAREAS = os.environ.get("TOKEN_TAREAS", "").strip()
+SECRETO_VALIDACION = os.environ.get(
+    "SECRETO_VALIDACION", SMTP_PASSWORD or "finanzas-jj-sin-secreto"
+)
+
+COLORES = {"verde": "#2ecc71", "rojo": "#e74c3c", "azul": "#2c3e50",
+           "gris": "#7f8c8d", "amarillo": "#f39c12"}
+
+
+def correos_responsables() -> dict:
+    """{'Jose': 'jose@x.com', ...} a partir de CORREOS_RESPONSABLES."""
+    salida = {}
+    for parte in CORREOS_RAW.split(","):
+        if ":" in parte:
+            nombre, _, correo = parte.partition(":")
+            nombre, correo = nombre.strip(), correo.strip()
+            if nombre and correo:
+                salida[nombre] = correo
+    return salida
+
+
+def configurado() -> tuple:
+    """(True, '') si se puede enviar correo; (False, motivo) si falta algo."""
+    faltan = []
+    if not SMTP_USER:
+        faltan.append("SMTP_USER")
+    if not SMTP_PASSWORD:
+        faltan.append("SMTP_PASSWORD")
+    if not correos_responsables():
+        faltan.append("CORREOS_RESPONSABLES")
+    if faltan:
+        return False, "Falta configurar: " + ", ".join(faltan)
+    return True, ""
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                        ENLACES DE VALIDACIÓN FIRMADOS                     ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+def firmar(fecha: str, responsable: str) -> str:
+    """Firma HMAC del par (fecha, responsable)."""
+    mensaje = f"{fecha}|{responsable}".encode("utf-8")
+    return hmac.new(SECRETO_VALIDACION.encode("utf-8"),
+                    mensaje, hashlib.sha256).hexdigest()[:32]
+
+
+def firma_valida(fecha: str, responsable: str, firma: str) -> bool:
+    """compare_digest evita filtrar información por el tiempo de comparación."""
+    return hmac.compare_digest(firmar(fecha, responsable), str(firma or ""))
+
+
+def enlace_validacion(fecha: str, responsable: str) -> str:
+    return (f"{APP_URL}/validar?f={fecha}&r={responsable}"
+            f"&t={firmar(fecha, responsable)}")
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                          RESUMEN DEL DÍA ANTERIOR                         ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+def resumen_del_dia(db, fecha: str) -> dict:
+    """
+    Reúne lo registrado en `fecha`: movimientos, totales y quién ya validó.
+    """
+    df = db.get_transacciones(limit=None)
+    if not df.empty and "Fecha" in df.columns:
+        df = df[df["Fecha"].astype(str) == str(fecha)]
+
+    movimientos, egresos, ingresos = [], 0.0, 0.0
+    por_categoria = {}
+    if not df.empty:
+        for _, t in df.iterrows():
+            monto = float(t.get("Monto", 0) or 0)
+            tipo = str(t.get("Tipo", ""))
+            movimientos.append({
+                "responsable":  str(t.get("Responsable", "")),
+                "tipo":         tipo,
+                "categoria":    str(t.get("Categoria", "")),
+                "subcategoria": str(t.get("Subcategoria", "")),
+                "cuenta":       str(t.get("Cuenta_Origen", "")),
+                "detalle":      str(t.get("Detalle", "")),
+                "monto":        monto,
+            })
+            if tipo == "Egreso":
+                egresos += monto
+                cat = str(t.get("Categoria", "Sin categoría"))
+                por_categoria[cat] = por_categoria.get(cat, 0.0) + monto
+            elif tipo == "Ingreso":
+                ingresos += monto
+
+    validadas = {}
+    try:
+        dfv = db.get_validaciones(fecha)
+        for _, v in dfv.iterrows():
+            validadas[str(v.get("Responsable", ""))] = str(v.get("Estado", ""))
+    except Exception:
+        logger.exception("No se pudieron leer las validaciones")
+
+    return {
+        "fecha": fecha,
+        "movimientos": movimientos,
+        "egresos": egresos,
+        "ingresos": ingresos,
+        "por_categoria": dict(sorted(por_categoria.items(),
+                                     key=lambda x: x[1], reverse=True)),
+        "validadas": validadas,
+    }
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                            REDACCIÓN DEL CORREO                           ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+         "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def _fecha_larga(iso: str) -> str:
+    try:
+        d = date.fromisoformat(iso)
+        return f"{d.day} de {MESES[d.month - 1]} de {d.year}"
+    except ValueError:
+        return iso
+
+
+def _dinero(v) -> str:
+    return f"RD$ {v:,.2f}"
+
+
+def cuerpo_texto(resumen: dict, responsable: str) -> str:
+    """Versión en texto plano, para clientes que no muestran HTML."""
+    lineas = [f"Hola {responsable},", "",
+              f"Resumen de tus finanzas del {_fecha_larga(resumen['fecha'])}:", ""]
+    if not resumen["movimientos"]:
+        lineas += ["  ⚠ No se registró ningún movimiento ese día.", ""]
+    else:
+        for m in resumen["movimientos"]:
+            lineas.append(f"  • [{m['responsable']}] {m['tipo']} · {m['categoria']}"
+                          f" — {_dinero(m['monto'])}"
+                          + (f" ({m['detalle']})" if m["detalle"] else ""))
+        lineas += ["", f"  Egresos: {_dinero(resumen['egresos'])}"
+                       f"   Ingresos: {_dinero(resumen['ingresos'])}", ""]
+
+    lineas += ["¿Están todos los gastos de ese día?", "",
+               f"  Sí, está completo:  {enlace_validacion(resumen['fecha'], responsable)}",
+               f"  Faltan gastos:      {APP_URL or '(configura APP_URL)'}", ""]
+
+    otros = [f"{r} ({e})" for r, e in resumen["validadas"].items() if r != responsable]
+    if otros:
+        lineas += ["Ya validaron: " + ", ".join(otros), ""]
+    return "\n".join(lineas)
+
+
+def cuerpo_html(resumen: dict, responsable: str) -> str:
+    """Correo en HTML con tabla de movimientos y los dos botones."""
+    c = COLORES
+    if resumen["movimientos"]:
+        filas = "".join(
+            f'<tr>'
+            f'<td style="padding:8px;border-bottom:1px solid #eee;">{m["responsable"]}</td>'
+            f'<td style="padding:8px;border-bottom:1px solid #eee;">{m["categoria"]}'
+            + (f'<br><span style="color:{c["gris"]};font-size:12px;">{m["subcategoria"]}</span>'
+               if m["subcategoria"] else "")
+            + f'</td>'
+            f'<td style="padding:8px;border-bottom:1px solid #eee;color:{c["gris"]};">'
+            f'{m["detalle"] or "—"}</td>'
+            f'<td style="padding:8px;border-bottom:1px solid #eee;text-align:right;'
+            f'font-weight:700;color:{c["rojo"] if m["tipo"] == "Egreso" else c["verde"]};">'
+            f'{_dinero(m["monto"])}</td>'
+            f'</tr>'
+            for m in resumen["movimientos"])
+        tabla = (
+            f'<table style="width:100%;border-collapse:collapse;font-size:14px;">'
+            f'<thead><tr style="background:{c["azul"]};color:#fff;">'
+            f'<th style="padding:8px;text-align:left;">Quién</th>'
+            f'<th style="padding:8px;text-align:left;">Categoría</th>'
+            f'<th style="padding:8px;text-align:left;">Detalle</th>'
+            f'<th style="padding:8px;text-align:right;">Monto</th>'
+            f'</tr></thead><tbody>{filas}</tbody></table>'
+            f'<p style="font-size:15px;"><strong>Egresos:</strong> '
+            f'<span style="color:{c["rojo"]};">{_dinero(resumen["egresos"])}</span>'
+            f' &nbsp;&nbsp; <strong>Ingresos:</strong> '
+            f'<span style="color:{c["verde"]};">{_dinero(resumen["ingresos"])}</span></p>')
+        if resumen["por_categoria"]:
+            desglose = " · ".join(f"{k}: {_dinero(v)}"
+                                  for k, v in resumen["por_categoria"].items())
+            tabla += (f'<p style="font-size:13px;color:{c["gris"]};">'
+                      f'Por categoría — {desglose}</p>')
+    else:
+        tabla = (f'<div style="padding:16px;background:#fff3cd;border-radius:8px;'
+                 f'border-left:4px solid {c["amarillo"]};">'
+                 f'<strong>No se registró ningún movimiento ese día.</strong><br>'
+                 f'Si gastaron algo, hay que añadirlo.</div>')
+
+    otros = [f"{r}" for r, e in resumen["validadas"].items()
+             if r != responsable and e == "completo"]
+    aviso_otros = (f'<p style="font-size:13px;color:{c["gris"]};">'
+                   f'Ya validó: {", ".join(otros)}.</p>') if otros else ""
+
+    boton = ("display:inline-block;padding:12px 22px;border-radius:8px;"
+             "text-decoration:none;font-weight:700;font-size:15px;margin:4px 6px 4px 0;")
+
+    return f"""<!doctype html>
+<html lang="es"><body style="margin:0;padding:0;background:#f4f6f8;">
+<div style="max-width:640px;margin:0 auto;padding:24px;font-family:'Nunito',
+     'Segoe UI',system-ui,sans-serif;color:{c['azul']};">
+  <h2 style="margin:0 0 4px;">💰 Finanzas JJ</h2>
+  <p style="margin:0 0 20px;color:{c['gris']};font-size:14px;">
+    Hola {responsable}, esto es lo que quedó registrado el
+    <strong>{_fecha_larga(resumen['fecha'])}</strong>.</p>
+
+  {tabla}
+
+  <div style="margin:24px 0 8px;padding:18px;background:#fff;border-radius:12px;">
+    <p style="margin:0 0 14px;font-size:16px;font-weight:700;">
+      ¿Están todos los gastos de ese día?</p>
+    <a href="{enlace_validacion(resumen['fecha'], responsable)}"
+       style="{boton}background:{c['verde']};color:#fff;">✓ Sí, está completo</a>
+    <a href="{APP_URL}" style="{boton}background:{c['rojo']};color:#fff;">
+      ✎ Faltan gastos — añadirlos</a>
+  </div>
+  {aviso_otros}
+  <p style="font-size:12px;color:{c['gris']};margin-top:24px;">
+    Ambos deben validar cada día. Este correo se envía automáticamente.</p>
+</div></body></html>"""
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                                  ENVÍO                                    ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+def _enviar(destino: str, asunto: str, texto: str, html: str) -> None:
+    msg = EmailMessage()
+    msg["Subject"] = asunto
+    msg["From"] = formataddr((REMITENTE_NOMBRE, SMTP_USER))
+    msg["To"] = destino
+    msg.set_content(texto)
+    msg.add_alternative(html, subtype="html")
+
+    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as servidor:
+        servidor.starttls()
+        servidor.login(SMTP_USER, SMTP_PASSWORD)
+        servidor.send_message(msg)
+
+
+def enviar_alertas_diarias(db, fecha: str = None) -> dict:
+    """
+    Envía la alerta a cada responsable. `fecha` por defecto es AYER.
+
+    Devuelve un resumen del envío. Nunca lanza excepción: si un correo falla,
+    se intentan los demás y se informa de cuáles fallaron.
+    """
+    ok, motivo = configurado()
+    if not ok:
+        logger.error(f"No se puede enviar la alerta diaria. {motivo}")
+        return {"ok": False, "error": motivo}
+
+    fecha = fecha or (date.today() - timedelta(days=1)).isoformat()
+    if not APP_URL:
+        logger.warning("APP_URL no está configurada: los enlaces del correo no funcionarán.")
+
+    try:
+        resumen = resumen_del_dia(db, fecha)
+    except Exception as e:
+        logger.exception("No se pudo construir el resumen diario")
+        return {"ok": False, "error": f"No se pudo leer la información: {e}"}
+
+    enviados, fallidos = [], []
+    for responsable, correo in correos_responsables().items():
+        if resumen["validadas"].get(responsable) == "completo":
+            continue          # ya validó ese día: no le insistimos
+        try:
+            _enviar(correo,
+                    f"💰 Finanzas JJ — valida tus gastos del {_fecha_larga(fecha)}",
+                    cuerpo_texto(resumen, responsable),
+                    cuerpo_html(resumen, responsable))
+            enviados.append(responsable)
+            logger.info(f"Alerta diaria enviada a {responsable}.")
+        except Exception as e:
+            logger.error(f"No se pudo enviar la alerta a {responsable}: {e}")
+            fallidos.append(f"{responsable} ({type(e).__name__})")
+
+    return {"ok": not fallidos, "fecha": fecha, "enviados": enviados,
+            "fallidos": fallidos, "movimientos": len(resumen["movimientos"]),
+            "ya_validaron": [r for r, e in resumen["validadas"].items()
+                             if e == "completo"]}

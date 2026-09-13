@@ -37,6 +37,7 @@ SHEET_NAMES = {
     "transacciones":  "Transacciones",
     "cuentas":        "Cuentas_y_Tarjetas",
     "presupuesto":    "Presupuesto_Mensual",
+    "validaciones":   "Validaciones_Diarias",
 }
 
 # ID del documento de Google Sheets (se configura en .env o variable de entorno)
@@ -84,6 +85,11 @@ COLS_CUENTAS = [
 
 COLS_PRESUPUESTO = [
     "Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"
+]
+
+# Quién confirmó, y qué día, que sus gastos están completos.
+COLS_VALIDACIONES = [
+    "Fecha", "Responsable", "Estado", "Comentario", "Timestamp"
 ]
 
 
@@ -215,6 +221,7 @@ class GoogleSheetsDB:
             "transacciones": COLS_TRANSACCIONES,
             "cuentas":       COLS_CUENTAS,
             "presupuesto":   COLS_PRESUPUESTO,
+            "validaciones":  COLS_VALIDACIONES,
         }
         try:
             ws = self._spreadsheet.add_worksheet(
@@ -461,6 +468,74 @@ class GoogleSheetsDB:
             return True
         except Exception as e:
             logger.error(f"Error al insertar presupuesto: {e}")
+            return False
+
+    # ══════════════════════════════════════════════════════════════════════════
+    #  VALIDACIONES DIARIAS
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def get_validaciones(self, fecha: str = None) -> pd.DataFrame:
+        """
+        Lee el registro de validaciones diarias. Con `fecha` (YYYY-MM-DD),
+        filtra ese día. El filtro se aplica en memoria sobre la caché.
+        """
+        df = self._cache_get("validaciones")
+        if df is None:
+            ws = self._get_worksheet("validaciones")
+            if ws is None:
+                return _empty_df(COLS_VALIDACIONES)
+            try:
+                data = ws.get_all_records(expected_headers=COLS_VALIDACIONES)
+                df = pd.DataFrame(data) if data else _empty_df(COLS_VALIDACIONES)
+                for col in COLS_VALIDACIONES:
+                    if col not in df.columns:
+                        df[col] = ""
+                logger.info(f"Leídas {len(df)} validaciones.")
+                self._cache_set("validaciones", df)
+            except Exception as e:
+                logger.error(f"Error al leer validaciones: {e}")
+                return _empty_df(COLS_VALIDACIONES)
+
+        if fecha:
+            df = df[df["Fecha"].astype(str) == str(fecha)]
+        return df
+
+    def registrar_validacion(self, fecha: str, responsable: str,
+                             estado: str, comentario: str = "") -> bool:
+        """
+        Deja constancia de que `responsable` revisó los gastos de `fecha`.
+
+        Si esa persona ya había validado ese día, se sobrescribe su fila en vez
+        de duplicarla: puede cambiar de opinión (marcar que faltaban gastos y
+        confirmar después de añadirlos).
+        """
+        ws = self._get_worksheet("validaciones")
+        if ws is None:
+            return False
+        try:
+            fila = [str(fecha), str(responsable), str(estado), str(comentario or ""),
+                    datetime.now().strftime("%Y-%m-%d %H:%M:%S")]
+
+            existente = None
+            for indice, registro in enumerate(ws.get_all_records(
+                    expected_headers=COLS_VALIDACIONES)):
+                if (str(registro.get("Fecha")) == str(fecha) and
+                        str(registro.get("Responsable")) == str(responsable)):
+                    existente = indice + 2      # +2: encabezado y base 1
+                    break
+
+            if existente:
+                ws.update(f"A{existente}:E{existente}", [fila])
+                logger.info(f"Validación de {responsable} para {fecha} actualizada.")
+            else:
+                ws.append_row(fila)
+                logger.info(f"Validación de {responsable} para {fecha} registrada.")
+
+            # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
+            self.invalidar_cache()
+            return True
+        except Exception as e:
+            logger.error(f"Error al registrar validación: {e}")
             return False
 
     # ══════════════════════════════════════════════════════════════════════════

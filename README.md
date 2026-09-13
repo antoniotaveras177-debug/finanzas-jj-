@@ -38,6 +38,9 @@ finanzas_pareja/
    | `Transacciones` | ID_Tx, Fecha, Responsable, Tipo, Categoria, Subcategoria, Cuenta_Origen, Detalle, Monto |
    | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial |
    | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
+   | `Validaciones_Diarias` | Fecha, Responsable, Estado, Comentario, Timestamp |
+
+   La hoja `Validaciones_Diarias` se crea sola la primera vez que se usa.
 
 2. **Crear un proyecto en Google Cloud Console** → https://console.cloud.google.com
 
@@ -76,6 +79,48 @@ cp .env.example .env
 | `GEMINI_API_KEY` | Motor de respaldo, con capa gratuita ([AI Studio](https://aistudio.google.com/apikey)) |
 | `MODELO_ANTHROPIC` / `MODELO_GEMINI` | Modelos a usar (por defecto `claude-opus-5` y `gemini-2.0-flash`) |
 | `MAX_BYTES_FACTURA` | Tamaño máximo del archivo subido (por defecto 5 MB) |
+| `SMTP_USER` / `SMTP_PASSWORD` | Cuenta de Gmail y **contraseña de aplicación** para la alerta diaria |
+| `CORREOS_RESPONSABLES` | `Jose:jose@x.com,Jeanny:jeanny@y.com` |
+| `APP_URL` | URL pública de la app, para los enlaces del correo |
+| `TOKEN_TAREAS` | Protege `/tareas/alerta-diaria`. Sin él el endpoint queda deshabilitado |
+| `SECRETO_VALIDACION` | Firma los enlaces de validación (por defecto, `SMTP_PASSWORD`) |
+
+### Alerta diaria para validar los gastos
+
+Cada mañana la app envía a Jose y a Jeanny un correo con **lo que quedó
+registrado el día anterior** y les pide confirmar que está completo. **Ambos
+validan por separado**; a quien ya validó ese día no se le vuelve a escribir.
+
+El correo trae dos botones:
+
+| Botón | Qué hace |
+|-------|----------|
+| ✓ Sí, está completo | Registra la validación en un clic, sin entrar a la app |
+| ✎ Faltan gastos | Lleva a la app para añadir lo que falte |
+
+También se puede validar desde la tarjeta **Validación diaria** del dashboard.
+
+Los enlaces del correo van **firmados con HMAC**, así que nadie puede validar
+en nombre de otro conociendo la URL.
+
+#### Programar el envío
+
+El envío lo dispara una llamada HTTP, no un temporizador interno (en el plan
+gratuito de Render el servicio se duerme y un temporizador no llegaría a
+ejecutarse; la llamada externa además lo despierta).
+
+1. Define `TOKEN_TAREAS` con una cadena larga y aleatoria.
+2. En un cron gratuito como [cron-job.org](https://cron-job.org), programa una
+   llamada diaria a:
+
+   ```
+   https://TU-APP.onrender.com/tareas/alerta-diaria?token=TU_TOKEN
+   ```
+
+Añade `&fecha=2026-09-12` para reenviar el resumen de un día concreto.
+
+**Sin `TOKEN_TAREAS` el endpoint responde 503 y queda deshabilitado**, para que
+no quede abierto por descuido.
 
 ### Lectura automática de facturas
 
