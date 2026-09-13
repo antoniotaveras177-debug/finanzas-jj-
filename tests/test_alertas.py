@@ -3,6 +3,8 @@
 import pytest
 
 import notificaciones as N
+
+_enviar_real = N._enviar
 from conftest import DobleDB, dia_de_ciclo, textos
 
 AYER = dia_de_ciclo(5)          # un día cualquiera dentro del ciclo en curso
@@ -197,3 +199,37 @@ def test_se_puede_validar_desde_la_app(llamar, db_doble, boton, estado, color):
     )
     assert respuesta["alerta-validacion"]["color"] == color
     assert db_doble.validaciones_guardadas[0][2] == estado
+
+
+# ── Compatibilidad de puertos SMTP ───────────────────────────────────────────
+
+@pytest.mark.parametrize("puerto, clase_esperada, usa_starttls", [
+    (587, "SMTP", True),       # TLS explícito: Gmail, SendGrid, Resend
+    (2525, "SMTP", True),      # alternativo cuando el 587 está bloqueado
+    (465, "SMTP_SSL", False),  # TLS implícito: Brevo, Mailjet
+])
+def test_se_usa_el_modo_TLS_que_toca_segun_el_puerto(
+        monkeypatch, correo_configurado, puerto, clase_esperada, usa_starttls):
+    # El 465 no admite starttls: hay que abrir la conexión ya cifrada.
+    registro = {"clase": None, "starttls": False}
+
+    class ServidorFalso:
+        def __init__(self, host, port, timeout=None, context=None):
+            registro["clase"] = type(self).__name__
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def starttls(self, context=None): registro["starttls"] = True
+        def login(self, u, p): pass
+        def send_message(self, msg): pass
+
+    class SMTP(ServidorFalso): pass
+    class SMTP_SSL(ServidorFalso): pass
+
+    monkeypatch.setattr(N, "SMTP_PORT", puerto)
+    monkeypatch.setattr(N.smtplib, "SMTP", SMTP)
+    monkeypatch.setattr(N.smtplib, "SMTP_SSL", SMTP_SSL)
+    # correo_configurado sustituye _enviar; aquí probamos el real.
+    _enviar_real("destino@x.com", "asunto", "texto", "<p>html</p>")
+
+    assert registro["clase"] == clase_esperada
+    assert registro["starttls"] is usa_starttls

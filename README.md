@@ -85,7 +85,8 @@ cp .env.example .env
 | `GEMINI_API_KEY` | Motor de respaldo, con capa gratuita ([AI Studio](https://aistudio.google.com/apikey)) |
 | `MODELO_ANTHROPIC` / `MODELO_GEMINI` | Modelos a usar (por defecto `claude-opus-5` y `gemini-2.0-flash`) |
 | `MAX_BYTES_FACTURA` | Tamaño máximo del archivo subido (por defecto 5 MB) |
-| `SMTP_USER` / `SMTP_PASSWORD` | Cuenta de Gmail y **contraseña de aplicación** para la alerta diaria |
+| `SMTP_HOST` / `SMTP_PORT` | Servidor de correo saliente (por defecto `smtp.gmail.com` y `587`) |
+| `SMTP_USER` / `SMTP_PASSWORD` | Usuario y contraseña del servidor de correo |
 | `CORREOS_RESPONSABLES` | `Jose:jose@x.com,Jeanny:jeanny@y.com` |
 | `APP_URL` | URL pública de la app, para los enlaces del correo |
 | `TOKEN_TAREAS` | Protege `/tareas/alerta-diaria`. Sin él el endpoint queda deshabilitado |
@@ -108,6 +109,24 @@ También se puede validar desde la tarjeta **Validación diaria** del dashboard.
 
 Los enlaces del correo van **firmados con HMAC**, así que nadie puede validar
 en nombre de otro conociendo la URL.
+
+#### Con qué cuenta se envía
+
+Vale **cualquier proveedor con SMTP**, no solo Gmail. Se admiten tanto el
+puerto 587 (TLS explícito) como el 465 (TLS implícito).
+
+| Proveedor | `SMTP_HOST` | `SMTP_PORT` |
+|-----------|-------------|-------------|
+| Gmail | `smtp.gmail.com` | 587 |
+| Brevo | `smtp-relay.brevo.com` | 587 o 465 |
+| Resend | `smtp.resend.com` | 587 |
+| SendGrid | `smtp.sendgrid.net` | 587 |
+
+Con Gmail hace falta una **contraseña de aplicación**, que solo aparece si la
+cuenta tiene activada la verificación en dos pasos. Si la opción no está
+disponible (cuentas de Google Workspace con la función restringida por el
+administrador, o cuentas en el Programa de Protección Avanzada), usa cualquier
+otro proveedor de la tabla: no hay que tocar el código.
 
 #### Programar el envío
 

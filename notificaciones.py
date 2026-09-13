@@ -13,6 +13,7 @@ otro conociendo solo la URL.
 """
 
 import os
+import ssl
 import hmac
 import smtplib
 import hashlib
@@ -273,10 +274,20 @@ def _enviar(destino: str, asunto: str, texto: str, html: str) -> None:
     msg.set_content(texto)
     msg.add_alternative(html, subtype="html")
 
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as servidor:
-        servidor.starttls()
-        servidor.login(SMTP_USER, SMTP_PASSWORD)
-        servidor.send_message(msg)
+    contexto = ssl.create_default_context()
+
+    if SMTP_PORT == 465:
+        # Puerto 465: TLS implícito desde el primer byte, no admite starttls.
+        # Lo usan varios proveedores (Brevo, Mailjet) como alternativa al 587.
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30,
+                              context=contexto) as servidor:
+            servidor.login(SMTP_USER, SMTP_PASSWORD)
+            servidor.send_message(msg)
+    else:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as servidor:
+            servidor.starttls(context=contexto)
+            servidor.login(SMTP_USER, SMTP_PASSWORD)
+            servidor.send_message(msg)
 
 
 def enviar_alertas_diarias(db, fecha: str = None) -> dict:
