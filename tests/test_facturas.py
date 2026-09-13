@@ -191,3 +191,37 @@ def test_un_archivo_corrupto_no_rompe_la_app(app_mod, ambos_motores):
     from dash import no_update
     aviso, fecha, *_ = app_mod.leer_factura("basura-sin-coma", "x.jpg", "Egreso")
     assert fecha is no_update and aviso is not no_update
+
+
+# ── Diagnóstico de errores ───────────────────────────────────────────────────
+
+def test_el_error_de_gemini_explica_la_causa(monkeypatch, ambos_motores):
+    """Sin el motivo real, 'HTTPError' no distingue clave inválida de modelo
+    inexistente, y el usuario no puede hacer nada con el aviso."""
+    class RespuestaFalsa:
+        status_code = 404
+        text = ""
+        def json(self):
+            return {"error": {"message": "models/gemini-x is not found for API "
+                                         "version v1beta"}}
+
+    monkeypatch.setattr(F, "ANTHROPIC_API_KEY", "")      # solo Gemini
+    monkeypatch.setattr(F.requests, "post", lambda *a, **k: RespuestaFalsa())
+
+    resultado = F.extraer_factura(IMAGEN, "image/jpeg", CATEGORIAS)
+
+    assert not resultado["ok"]
+    assert "404" in resultado["error"]
+    assert "is not found" in resultado["error"]
+
+
+def test_el_aviso_nombra_el_motor_que_fallo(monkeypatch, ambos_motores):
+    monkeypatch.setattr(F, "_extraer_con_claude",
+                        lambda d, t, c: (_ for _ in ()).throw(RuntimeError("sin saldo")))
+    monkeypatch.setattr(F, "_extraer_con_gemini",
+                        lambda d, t, c: (_ for _ in ()).throw(RuntimeError("cuota agotada")))
+
+    error = F.extraer_factura(IMAGEN, "image/jpeg", CATEGORIAS)["error"]
+
+    assert "Claude: sin saldo" in error
+    assert "Gemini: cuota agotada" in error

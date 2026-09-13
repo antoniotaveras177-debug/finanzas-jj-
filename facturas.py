@@ -120,7 +120,7 @@ def _extraer_con_claude(datos: bytes, media_type: str, categorias) -> dict:
     )
 
     if respuesta.stop_reason == "refusal":
-        raise RuntimeError("El modelo rechazó la solicitud.")
+        raise RuntimeError("el modelo rechazó la solicitud")
 
     texto = next((b.text for b in respuesta.content if b.type == "text"), "")
     return json.loads(texto)
@@ -150,7 +150,20 @@ def _extraer_con_gemini(datos: bytes, media_type: str, categorias) -> dict:
 
     r = requests.post(url, json=cuerpo, timeout=TIEMPO_LIMITE,
                       headers={"x-goog-api-key": GEMINI_API_KEY})
-    r.raise_for_status()
+
+    if r.status_code >= 400:
+        # Google devuelve el motivo en el cuerpo; sin él, "HTTPError" a secas
+        # no permite distinguir una clave inválida de un modelo inexistente.
+        detalle = ""
+        try:
+            detalle = r.json().get("error", {}).get("message", "")
+        except Exception:
+            detalle = (r.text or "")[:300]
+        raise RuntimeError(
+            f"la API respondió {r.status_code}"
+            + (f": {detalle[:300]}" if detalle else "")
+        )
+
     datos_resp = r.json()
 
     try:
@@ -270,9 +283,9 @@ def extraer_factura(datos: bytes, media_type: str, categorias) -> dict:
             return {"ok": True, "motor": nombre,
                     "datos": _normalizar(crudo, categorias), "avisos": avisos}
         except Exception as e:
-            # Se registra completo en el log, pero al usuario se le da algo corto.
-            logger.warning(f"{nombre} no pudo leer la factura: {e}")
-            avisos.append(f"{nombre} falló ({type(e).__name__})")
+            logger.exception(f"{nombre} no pudo leer la factura")
+            motivo = str(e).strip() or type(e).__name__
+            avisos.append(f"{nombre}: {motivo[:300]}")
 
     return {"ok": False,
             "error": "Ningún motor pudo leer la factura. " + " · ".join(avisos)}
