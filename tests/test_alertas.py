@@ -246,3 +246,25 @@ def test_la_contrasena_de_aplicacion_admite_espacios(monkeypatch):
     finally:
         monkeypatch.delenv("SMTP_PASSWORD", raising=False)
         importlib.reload(N)
+
+
+# ── Diagnóstico de errores SMTP ──────────────────────────────────────────────
+
+@pytest.mark.parametrize("excepcion, fragmento", [
+    (__import__("smtplib").SMTPAuthenticationError(535, b"bad"), "credenciales"),
+    (TimeoutError("timed out"),          "puertos SMTP salientes"),
+    (ConnectionRefusedError("refused"),  "conexión rechazada"),
+    (OSError("Network unreachable"),     "puerto SMTP bloqueado"),
+])
+def test_el_error_smtp_explica_la_causa(db, correo_configurado, monkeypatch,
+                                        excepcion, fragmento):
+    """"OSError" a secas no distingue un puerto bloqueado de una contraseña
+    incorrecta, y cada uno se arregla de forma distinta."""
+    def revienta(*a, **k):
+        raise excepcion
+
+    monkeypatch.setattr(N, "_enviar", revienta)
+    resultado = N.enviar_alertas_diarias(db, AYER)
+
+    assert not resultado["ok"]
+    assert any(fragmento in f for f in resultado["fallidos"]), resultado["fallidos"]

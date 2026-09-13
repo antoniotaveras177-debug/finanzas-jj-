@@ -91,6 +91,38 @@ cp .env.example .env
 | `APP_URL` | URL pública de la app, para los enlaces del correo |
 | `TOKEN_TAREAS` | Protege `/tareas/alerta-diaria`. Sin él el endpoint queda deshabilitado |
 | `SECRETO_VALIDACION` | Firma los enlaces de validación (por defecto, `SMTP_PASSWORD`) |
+| `TELEGRAM_BOT_TOKEN` | Token del bot, de [@BotFather](https://t.me/BotFather) |
+| `TELEGRAM_CHAT_ID` | ID del grupo (negativo, p. ej. `-1001234567890`) |
+
+### Avisos inmediatos por Telegram
+
+Cada **transacción nueva** y cada **validación** se avisan al instante en un
+grupo de Telegram con Jose y Jeanny.
+
+| Qué pasa | Telegram al grupo | Correo |
+|----------|-------------------|--------|
+| Se registra una transacción nueva | Sí | No |
+| Se edita una transacción | No | No |
+| Alguien valida el día | Sí | Solo a la **otra** persona |
+
+> **¿Por qué Telegram y no WhatsApp?** La API oficial de WhatsApp (Meta Cloud
+> API) no permite enviar mensajes a grupos: está pensada para conversaciones
+> 1 a 1 entre un negocio y un cliente. No es una limitación del plan, los
+> grupos no existen en esa API.
+
+#### Cómo montarlo
+
+1. Habla con [@BotFather](https://t.me/BotFather) en Telegram, manda `/newbot`
+   y copia el token que te dé.
+2. Crea el grupo con Jeanny y **añade el bot al grupo**.
+3. Escribe cualquier cosa en el grupo y abre en el navegador:
+   `https://api.telegram.org/bot<TU_TOKEN>/getUpdates`
+   Busca `"chat":{"id":-100...}` — ese número negativo es el `TELEGRAM_CHAT_ID`.
+4. Define `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en el entorno.
+
+Los avisos se envían **en segundo plano y nunca lanzan excepción**: si Telegram
+está caído o mal configurado, la transacción se guarda igual. El dato
+financiero importa, el aviso no.
 
 ### Alerta diaria para validar los gastos
 

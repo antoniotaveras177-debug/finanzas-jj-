@@ -21,6 +21,7 @@ from database import (db, DIA_INICIO_CICLO, inicio_ciclo, fin_ciclo,
                       etiqueta_ciclo, desplazar_ciclos)
 import facturas
 import notificaciones
+import avisos
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -124,6 +125,8 @@ def _validar_desde_correo():
 
     if db.registrar_validacion(fecha, responsable, "completo",
                                "Validado desde el correo"):
+        avisos.notificar_validacion(db, fecha, responsable, "completo",
+                                    RESPONSABLES)
         return _pagina_validacion(
             "¡Listo, gracias!",
             f"{responsable} confirmó que los gastos del {fecha} están completos.",
@@ -1207,6 +1210,12 @@ def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
         if not exito:
             return error(msg)
 
+        if not id_edicion:
+            # Solo las altas avisan al grupo; una edición no es un gasto nuevo.
+            # El aviso va en segundo plano y nunca lanza: si Telegram falla, la
+            # transacción ya está guardada y eso es lo que importa.
+            avisos.notificar_transaccion(datos)
+
         # Al guardar con éxito se limpia el formulario y se sale del modo
         # edición. Antes el ID de edición quedaba fijo, así que el siguiente
         # "Guardar" sobrescribía la transacción recién editada en vez de crear
@@ -1740,6 +1749,8 @@ def registrar_validacion(n_ok, n_faltan, responsable, n_intervals):
     if not exito:
         return ("❌ No se pudo guardar la validación. Inténtalo de nuevo.",
                 "danger", True, no_update)
+
+    avisos.notificar_validacion(db, fecha, responsable, estado, RESPONSABLES)
 
     if completo:
         return (f"✅ {responsable} confirmó que los gastos del {fecha_es(fecha)} "

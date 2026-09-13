@@ -269,6 +269,35 @@ def cuerpo_html(resumen: dict, responsable: str) -> str:
 # ║                                  ENVÍO                                    ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
+def _motivo(e: Exception) -> str:
+    """
+    Explica el fallo SMTP en términos accionables.
+
+    "OSError" a secas no distingue un puerto bloqueado por el proveedor de una
+    contraseña incorrecta, y son problemas con soluciones muy distintas.
+    """
+    import socket
+
+    detalle = str(e).strip()
+    if isinstance(e, smtplib.SMTPAuthenticationError):
+        return (f"credenciales rechazadas por el servidor ({detalle[:120]}). "
+                f"Revisa SMTP_USER y la contraseña de aplicación.")
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        return (f"tiempo de espera agotado conectando a {SMTP_HOST}:{SMTP_PORT}. "
+                f"Muchos alojamientos bloquean los puertos SMTP salientes; "
+                f"si es el caso, hay que usar una API de correo por HTTPS.")
+    if isinstance(e, ConnectionRefusedError):
+        return (f"conexión rechazada por {SMTP_HOST}:{SMTP_PORT} "
+                f"(puerto bloqueado o servidor incorrecto).")
+    if isinstance(e, socket.gaierror):
+        return f"no se pudo resolver el servidor {SMTP_HOST}."
+    if isinstance(e, OSError):
+        return (f"error de red hacia {SMTP_HOST}:{SMTP_PORT} "
+                f"[{type(e).__name__}: {detalle[:120]}]. "
+                f"Suele ser el puerto SMTP bloqueado por el alojamiento.")
+    return f"{type(e).__name__}: {detalle[:150]}"
+
+
 def _enviar(destino: str, asunto: str, texto: str, html: str) -> None:
     msg = EmailMessage()
     msg["Subject"] = asunto
@@ -291,6 +320,60 @@ def _enviar(destino: str, asunto: str, texto: str, html: str) -> None:
             servidor.starttls(context=contexto)
             servidor.login(SMTP_USER, SMTP_PASSWORD)
             servidor.send_message(msg)
+
+
+def avisar_validacion(fecha: str, responsable: str, estado: str,
+                      excluir: str = None) -> dict:
+    """
+    Avisa por correo de que `responsable` validó (o marcó que faltaban gastos).
+
+    Se escribe a todos menos a `excluir`, que normalmente es quien acaba de
+    validar: ya lo sabe y no necesita el correo.
+    """
+    ok, motivo = configurado()
+    if not ok:
+        logger.info(f"Aviso de validación omitido. {motivo}")
+        return {"ok": False, "error": motivo}
+
+    completo = estado == "completo"
+    titulo = ("validó los gastos" if completo
+              else "marcó que faltan gastos")
+    color = COLORES["verde"] if completo else COLORES["amarillo"]
+    dia = _fecha_larga(fecha)
+
+    texto = (f"{responsable} {titulo} del {dia}.\n\n"
+             + ("" if completo else
+                f"Hay que añadir lo que falte en la app:\n{APP_URL}\n\n"))
+
+    html = f"""<!doctype html><html lang="es"><body style="margin:0;background:#f4f6f8;">
+<div style="max-width:560px;margin:0 auto;padding:24px;font-family:'Nunito',
+     'Segoe UI',system-ui,sans-serif;color:{COLORES['azul']};">
+  <div style="background:#fff;border-radius:12px;padding:24px;
+              border-left:5px solid {color};">
+    <p style="margin:0 0 8px;font-size:18px;font-weight:700;">
+      {'✅' if completo else '✎'} {responsable} {titulo} del {dia}</p>
+    {'' if completo else
+     f'<p style="margin:0 0 16px;">Faltan movimientos por registrar.</p>'}
+    <a href="{APP_URL}" style="display:inline-block;margin-top:8px;
+       padding:11px 20px;background:{COLORES['azul']};color:#fff;
+       text-decoration:none;border-radius:8px;font-weight:700;">
+      Abrir Finanzas JJ</a>
+  </div>
+</div></body></html>"""
+
+    enviados, fallidos = [], []
+    for destinatario, correo in correos_responsables().items():
+        if destinatario == excluir:
+            continue
+        try:
+            _enviar(correo, f"Finanzas JJ — {responsable} {titulo} del {dia}",
+                    texto, html)
+            enviados.append(destinatario)
+        except Exception as e:
+            logger.exception(f"No se pudo avisar a {destinatario}")
+            fallidos.append(f"{destinatario}: {_motivo(e)}")
+
+    return {"ok": not fallidos, "enviados": enviados, "fallidos": fallidos}
 
 
 def enviar_alertas_diarias(db, fecha: str = None) -> dict:
@@ -327,8 +410,8 @@ def enviar_alertas_diarias(db, fecha: str = None) -> dict:
             enviados.append(responsable)
             logger.info(f"Alerta diaria enviada a {responsable}.")
         except Exception as e:
-            logger.error(f"No se pudo enviar la alerta a {responsable}: {e}")
-            fallidos.append(f"{responsable} ({type(e).__name__})")
+            logger.exception(f"No se pudo enviar la alerta a {responsable}")
+            fallidos.append(f"{responsable}: {_motivo(e)}")
 
     return {"ok": not fallidos, "fecha": fecha, "enviados": enviados,
             "fallidos": fallidos, "movimientos": len(resumen["movimientos"]),
