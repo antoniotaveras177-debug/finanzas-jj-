@@ -29,12 +29,21 @@ def ambos_motores(monkeypatch):
     monkeypatch.setattr(F, "GEMINI_API_KEY", "clave-de-prueba")
 
 
-@pytest.mark.parametrize("datos, tipo, fragmento", [
-    (IMAGEN, "text/plain", "Formato no admitido"),
-    (b"", "image/jpeg", "vacío"),
-    (b"x" * (F.MAX_BYTES + 1), "image/jpeg", "MB"),
+# Los datos se construyen DENTRO de la prueba, no como parámetro: pytest mete
+# cada parámetro en el nombre del test, y un archivo de 5 MB generaba un
+# identificador de 5 millones de caracteres que con -v inundaba el log de CI.
+@pytest.mark.parametrize("caso, fragmento", [
+    ("tipo_no_admitido",  "Formato no admitido"),
+    ("archivo_vacio",     "vacío"),
+    ("demasiado_grande",  "MB"),
 ])
-def test_se_valida_antes_de_gastar_una_llamada(ambos_motores, datos, tipo, fragmento):
+def test_se_valida_antes_de_gastar_una_llamada(ambos_motores, caso, fragmento):
+    datos, tipo = {
+        "tipo_no_admitido": (IMAGEN, "text/plain"),
+        "archivo_vacio":    (b"", "image/jpeg"),
+        "demasiado_grande": (b"x" * (F.MAX_BYTES + 1), "image/jpeg"),
+    }[caso]
+
     resultado = F.extraer_factura(datos, tipo, CATEGORIAS)
     assert not resultado["ok"] and fragmento in resultado["error"]
 
