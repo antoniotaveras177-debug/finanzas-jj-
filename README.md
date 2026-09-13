@@ -96,6 +96,33 @@ cp .env.example .env
 | `TELEGRAM_BOT_TOKEN` | Token del bot, de [@BotFather](https://t.me/BotFather) |
 | `TELEGRAM_CHAT_ID` | ID del grupo (negativo, p. ej. `-1001234567890`) |
 
+### Mantener el servicio despierto
+
+En el plan gratuito, Render **duerme el servicio tras unos 15 minutos sin
+tráfico**. La siguiente visita lo despierta, pero tarda entre 30 y 60 segundos.
+
+La app expone `GET /salud`, un latido de ~100 bytes (la portada son ~5.500)
+pensado para que un cron externo lo llame cada pocos minutos:
+
+```
+https://TU-APP.onrender.com/salud
+```
+
+No lleva token: no expone nada sensible, solo si el servicio está vivo.
+
+> ⚠️ **Esto no es gratis del todo.** El plan gratuito incluye un número
+> limitado de horas de instancia al mes (unas 750). Dormida no consume; si la
+> mantienes despierta las 24 horas gastarás unas 730, casi todo el cupo, y otro
+> servicio en la misma cuenta se quedaría sin horas. Revisa tu panel de Render.
+>
+> Por eso conviene **limitar el horario del cron** a cuando de verdad la usáis,
+> por ejemplo de 6:00 a 23:00. Son ~17 h/día ≈ 510 h/mes, queda margen y en la
+> práctica nunca la encontraréis dormida.
+
+**La app no puede mantenerse despierta a sí misma.** Un temporizador interno
+deja de ejecutarse justo cuando el servicio se duerme, así que no serviría de
+nada: el latido tiene que venir de fuera.
+
 ### Avisos inmediatos por Telegram
 
 Cada **transacción nueva** y cada **validación** se avisan al instante en un

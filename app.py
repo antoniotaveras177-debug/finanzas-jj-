@@ -78,6 +78,9 @@ app = dash.Dash(
 
 server = app.server  # Flask server para despliegue
 
+# Momento de arranque, para que /salud diga desde cuándo lleva vivo el proceso.
+_ARRANQUE = datetime.now()
+
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                    ENDPOINTS HTTP (cron externo y correo)                 ║
@@ -106,6 +109,27 @@ def _tarea_alerta_diaria():
 
     resultado = notificaciones.enviar_alertas_diarias(db, request.args.get("fecha"))
     return jsonify(resultado), (200 if resultado.get("ok") else 500)
+
+
+@server.route("/salud")
+def _salud():
+    """
+    Latido para mantener el servicio despierto y comprobar que responde.
+
+    Existe aparte de "/" porque esa ruta devuelve la página entera de Dash
+    (unos 5 KB más los recursos). Esta responde unos pocos bytes, que es lo
+    que conviene cuando la llamas cada diez minutos.
+
+    No expone nada sensible: solo si el servicio está vivo y desde cuándo.
+    """
+    from flask import jsonify
+
+    return jsonify({
+        "ok": True,
+        "servicio": "finanzas-jj",
+        "hora": datetime.now().isoformat(timespec="seconds"),
+        "activo_desde": _ARRANQUE.isoformat(timespec="seconds"),
+    })
 
 
 @server.route("/validar")

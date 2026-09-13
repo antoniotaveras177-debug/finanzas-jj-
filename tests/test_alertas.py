@@ -333,3 +333,29 @@ def test_por_https_no_hace_falta_contrasena_smtp(monkeypatch):
 
     ok, motivo = N.configurado()
     assert ok, motivo
+
+
+# ── Latido para mantener el servicio despierto ───────────────────────────────
+
+def test_el_latido_responde_sin_token(cliente):
+    # Lo llama un cron externo cada pocos minutos: no debe exigir credenciales.
+    r = cliente.get("/salud")
+
+    assert r.status_code == 200
+    assert r.get_json()["ok"] is True
+
+
+def test_el_latido_es_ligero_y_no_filtra_configuracion(cliente):
+    r = cliente.get("/salud")
+    cuerpo = r.get_data(as_text=True)
+
+    # Se llama cada diez minutos: debe ser diminuto comparado con la página.
+    assert len(cuerpo) < 300, f"demasiado grande: {len(cuerpo)} bytes"
+    for secreto in ("token", "smtp", "password", "api", "key", "chat_id"):
+        assert secreto not in cuerpo.lower()
+
+
+def test_el_latido_es_mucho_mas_barato_que_la_portada(cliente):
+    latido = len(cliente.get("/salud").get_data())
+    portada = len(cliente.get("/").get_data())
+    assert latido * 10 < portada, f"latido {latido} B vs portada {portada} B"
