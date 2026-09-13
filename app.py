@@ -8,6 +8,8 @@ import os
 import logging
 from datetime import date, datetime
 
+import base64
+
 import dash
 from dash import dcc, html, Input, Output, State, callback_context, no_update, dash_table
 from dash.dash_table.Format import Format, Group, Scheme
@@ -17,6 +19,7 @@ import pandas as pd
 
 from database import (db, DIA_INICIO_CICLO, inicio_ciclo, fin_ciclo,
                       etiqueta_ciclo, desplazar_ciclos)
+import facturas
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -343,6 +346,23 @@ def crear_formulario() -> dbc.Card:
         dbc.CardBody([
             # Alerta de feedback
             dbc.Alert(id="alerta-formulario", is_open=False, dismissable=True, className="mb-3"),
+
+            # ── Lectura automática de facturas ────────────────────────────
+            dcc.Upload(
+                id="subir-factura",
+                children=html.Div([
+                    html.I(className="fas fa-camera fa-lg me-2 text-primary"),
+                    html.Span("Sube la foto del ticket o recibo ", className="fw-bold"),
+                    html.Span("(o arrástralo aquí)", className="text-muted"),
+                ]),
+                className="zona-factura mb-2",
+                multiple=False,
+                accept="image/*,application/pdf",
+            ),
+            dcc.Loading(
+                html.Div(id="alerta-factura"),
+                type="dot", color="#2ecc71",
+            ),
 
             dbc.Row([
                 # Fila 1: Fecha y Responsable
@@ -1074,6 +1094,102 @@ def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
     except Exception as e:
         logger.exception("Error inesperado al guardar la transacción")
         return error(f"❌ Error inesperado: {e}")
+
+
+# ── 5b. Leer una factura y rellenar el formulario ────────────────────────────
+
+@app.callback(
+    Output("alerta-factura", "children"),
+    Output("inp-fecha", "value", allow_duplicate=True),
+    Output("inp-monto", "value", allow_duplicate=True),
+    Output("inp-detalle", "value", allow_duplicate=True),
+    Output("inp-subcategoria", "value", allow_duplicate=True),
+    Output("store-categoria-edicion", "data", allow_duplicate=True),
+    Input("subir-factura", "contents"),
+    State("subir-factura", "filename"),
+    State("inp-tipo", "value"),
+    prevent_initial_call=True,
+)
+def leer_factura(contenido, nombre, tipo):
+    """
+    Extrae los datos de la factura y los deja en el formulario para revisarlos.
+
+    NO guarda nada: el usuario revisa y pulsa «Guardar». Los campos que la
+    factura no traiga se dejan como estaban (no_update), para no borrar lo que
+    ya hubiera escrito a mano.
+    """
+    sin_cambios = (no_update,) * 5
+    if not contenido:
+        return (no_update,) + sin_cambios
+
+    try:
+        cabecera, payload = contenido.split(",", 1)
+        media_type = cabecera.split(";")[0].removeprefix("data:") or ""
+        datos = base64.b64decode(payload)
+    except Exception:
+        logger.exception("No se pudo decodificar el archivo subido")
+        return (_aviso_factura("danger", "No se pudo leer el archivo subido."),) + sin_cambios
+
+    categorias = CATEGORIAS.get(tipo or "Egreso", CATEGORIAS["Egreso"])
+    resultado = facturas.extraer_factura(datos, media_type, categorias)
+
+    if not resultado.get("ok"):
+        return (_aviso_factura("danger", resultado.get("error", "Error desconocido."),
+                               nombre),) + sin_cambios
+
+    d = resultado["datos"]
+    # Solo se rellena lo que la factura realmente contiene.
+    detalle = d["comercio"] or no_update
+    cat_store = ({"categoria": d["categoria"], "n": f"factura-{nombre}"}
+                 if d["categoria"] else no_update)
+
+    resumen = []
+    if d["comercio"]:     resumen.append(("Comercio", d["comercio"]))
+    if d["fecha"]:        resumen.append(("Fecha", d["fecha"]))
+    if d["total"]:        resumen.append(("Total", f"RD$ {d['total']:,.2f}"))
+    if d["categoria"]:    resumen.append(("Categoría", d["categoria"]))
+    if d["subcategoria"]: resumen.append(("Subcategoría", d["subcategoria"]))
+
+    faltantes = [n for n, v in [("fecha", d["fecha"]), ("monto", d["total"])] if not v]
+
+    return (
+        _aviso_factura("success" if not faltantes else "warning", None, nombre,
+                       resumen, resultado["motor"], d["confianza"], faltantes),
+        d["fecha"] or no_update,
+        d["total"] or no_update,
+        detalle,
+        d["subcategoria"] or no_update,
+        cat_store,
+    )
+
+
+def _aviso_factura(color, error=None, nombre=None, resumen=None,
+                   motor=None, confianza=None, faltantes=None):
+    """Tarjeta con lo que se extrajo de la factura (o con el error)."""
+    if error:
+        return dbc.Alert([html.I(className="fas fa-triangle-exclamation me-2"),
+                          html.Strong(f"{nombre}: " if nombre else ""), error],
+                         color=color, dismissable=True, className="mb-3")
+
+    color_conf = {"alta": "success", "media": "warning", "baja": "danger"}[confianza]
+    cuerpo = [
+        html.Div([
+            html.I(className="fas fa-receipt me-2"),
+            html.Strong("Datos leídos de la factura"),
+            dbc.Badge(f"{motor} · confianza {confianza}", color=color_conf,
+                      className="ms-2"),
+        ], className="mb-2"),
+        html.Ul([html.Li([html.Strong(f"{k}: "), v]) for k, v in resumen],
+                className="mb-2 small"),
+    ]
+    if faltantes:
+        cuerpo.append(html.Div(
+            [html.I(className="fas fa-pen me-2"),
+             f"No se pudo leer: {', '.join(faltantes)}. Complétalo abajo."],
+            className="small fw-bold"))
+    cuerpo.append(html.Div("Revisa los datos y pulsa «Guardar Transacción».",
+                           className="small text-muted"))
+    return dbc.Alert(cuerpo, color=color, dismissable=True, className="mb-3")
 
 
 # ── 6. Tabla de transacciones ─────────────────────────────────────────────────

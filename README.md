@@ -72,6 +72,30 @@ cp .env.example .env
 | `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
 | `CACHE_TTL_SEGUNDOS` | Segundos de caché de lecturas (por defecto 30; `0` la desactiva) |
 | `DIA_INICIO_CICLO` | Día en que arranca el ciclo financiero (por defecto 14; rango 1–28) |
+| `ANTHROPIC_API_KEY` | Motor principal de lectura de facturas ([consola](https://console.anthropic.com)) |
+| `GEMINI_API_KEY` | Motor de respaldo, con capa gratuita ([AI Studio](https://aistudio.google.com/apikey)) |
+| `MODELO_ANTHROPIC` / `MODELO_GEMINI` | Modelos a usar (por defecto `claude-opus-5` y `gemini-2.0-flash`) |
+| `MAX_BYTES_FACTURA` | Tamaño máximo del archivo subido (por defecto 5 MB) |
+
+### Lectura automática de facturas
+
+Sube la foto de un ticket de súper o un recibo de servicios (JPG, PNG, WEBP o
+PDF) y la app extrae comercio, fecha, total, categoría y subcategoría, y
+**deja el formulario relleno para que lo revises**. No guarda nada por su
+cuenta: tú confirmas con «Guardar Transacción».
+
+**Solo se rellena lo que la factura contiene.** Si no se lee la fecha o el
+total, esos campos se dejan intactos y el aviso te indica qué completar a mano.
+
+Dos motores, con respaldo automático:
+
+| Orden | Motor | Variable | Notas |
+|-------|-------|----------|-------|
+| 1º | Claude | `ANTHROPIC_API_KEY` | Mejor con tickets térmicos arrugados; se paga por uso |
+| 2º | Gemini | `GEMINI_API_KEY` | Respaldo con capa gratuita; entra si el primero falla o no está configurado |
+
+Basta con configurar uno. Si no hay ninguno, la app lo dice y sigues digitando
+a mano con normalidad.
 
 ### Ciclo financiero: del día 14 al 13
 
