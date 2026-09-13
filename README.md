@@ -71,6 +71,25 @@ cp .env.example .env
 | `GOOGLE_CREDENTIALS_JSON` | Contenido completo del JSON, para producción (Render). Tiene prioridad sobre el archivo |
 | `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
 | `CACHE_TTL_SEGUNDOS` | Segundos de caché de lecturas (por defecto 30; `0` la desactiva) |
+| `DIA_INICIO_CICLO` | Día en que arranca el ciclo financiero (por defecto 14; rango 1–28) |
+
+### Ciclo financiero: del día 14 al 13
+
+El «mes» de esta app **no es el mes natural**. Los sueldos entran entre el 14 y
+el 29, así que los gastos que financian se extienden al mes natural siguiente.
+Por eso un ciclo va **del día 14 al día 13 del mes siguiente**.
+
+| Ciclo | Va de | A | Etiqueta (`Mes_Anio`) |
+|-------|-------|---|----------------------|
+| Septiembre | 14 sep 2026 | 13 oct 2026 | `09-2026` |
+| Octubre | 14 oct 2026 | 13 nov 2026 | `10-2026` |
+
+Cada ciclo se etiqueta con **su mes de inicio**, que es el mes cuyos sueldos lo
+financian. Un gasto del 5 de octubre pertenece al ciclo `09-2026`.
+
+Esto afecta al filtro del dashboard (ciclo / 3 ciclos / 12 ciclos), al gráfico
+de barras, al semáforo, al gasto del período y a la etiqueta con la que se
+guarda el presupuesto. El día de inicio se cambia con `DIA_INICIO_CICLO`.
 
 ### Caché de lecturas y cuota de Google Sheets
 

@@ -12,6 +12,8 @@ import time
 from datetime import datetime
 from typing import Optional
 
+from datetime import date, timedelta
+
 import pandas as pd
 import gspread
 from google.oauth2.service_account import Credentials
@@ -49,6 +51,15 @@ CREDENTIALS_PATH = os.environ.get(
 # Tipos de cuenta: los pasivos acumulan deuda (saldo positivo = se debe dinero).
 TIPOS_PASIVO = ("Tarjeta de Crédito", "Préstamo")
 TIPOS_AHORRO = ("Cuenta de Ahorro", "Fondo Inversión")
+
+# ─── Ciclo financiero ───────────────────────────────────────────────────────
+# El mes financiero de la pareja NO es el mes natural: los sueldos entran entre
+# el 14 y el 29, así que el ciclo va del día 14 de un mes al 13 del siguiente.
+# Se limita a 1..28 para que el día exista en todos los meses (febrero incluido).
+try:
+    DIA_INICIO_CICLO = min(28, max(1, int(os.environ.get("DIA_INICIO_CICLO", "14"))))
+except ValueError:
+    DIA_INICIO_CICLO = 14
 
 # Segundos que se reutiliza una lectura antes de volver a pedirla a la API.
 # Google Sheets permite 60 lecturas por minuto y usuario: sin caché, recargar
@@ -521,12 +532,13 @@ class GoogleSheetsDB:
             total_ahorro = sum(v["balance"] for v in balances.values() if v["tipo"] in TIPOS_AHORRO)
             disponible   = sum(v["balance"] for v in balances.values() if v["tipo"] == "Cuenta de Ahorro")
 
-            # ── Gasto mes actual ───────────────────────────────────────────
+            # ── Gasto del ciclo financiero en curso (del 14 al 13) ─────────
             gasto_mes = 0.0
             if not df_tx.empty and {"Fecha", "Tipo", "Monto"}.issubset(df_tx.columns):
-                mes_str = datetime.now().strftime("%Y-%m")
+                ini_ciclo, fin_ciclo_str = limites_ciclo()
+                fechas = df_tx["Fecha"].astype(str)
                 mask = (
-                    df_tx["Fecha"].astype(str).str.startswith(mes_str) &
+                    (fechas >= ini_ciclo) & (fechas <= fin_ciclo_str) &
                     (df_tx["Tipo"] == "Egreso")
                 )
                 gasto_mes = float(df_tx.loc[mask, "Monto"].sum())
@@ -675,6 +687,61 @@ class GoogleSheetsDB:
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                       FUNCIONES AUXILIARES                                ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
+
+# ── Ciclo financiero ─────────────────────────────────────────────────────────
+
+def inicio_ciclo(fecha=None) -> date:
+    """
+    Primer día del ciclo financiero que contiene `fecha`.
+
+    Con DIA_INICIO_CICLO=14, el 2026-09-20 cae en el ciclo que empieza el
+    2026-09-14, y el 2026-09-05 en el que empieza el 2026-08-14.
+    """
+    if fecha is None:
+        fecha = date.today()
+    elif isinstance(fecha, datetime):
+        fecha = fecha.date()
+    elif isinstance(fecha, str):
+        try:
+            fecha = datetime.strptime(fecha[:10], "%Y-%m-%d").date()
+        except ValueError:
+            fecha = date.today()
+
+    if fecha.day >= DIA_INICIO_CICLO:
+        return date(fecha.year, fecha.month, DIA_INICIO_CICLO)
+    # Mes anterior
+    anio, mes = (fecha.year - 1, 12) if fecha.month == 1 else (fecha.year, fecha.month - 1)
+    return date(anio, mes, DIA_INICIO_CICLO)
+
+
+def fin_ciclo(inicio: date) -> date:
+    """Último día del ciclo que empieza en `inicio` (el 13 del mes siguiente)."""
+    anio, mes = (inicio.year + 1, 1) if inicio.month == 12 else (inicio.year, inicio.month + 1)
+    return date(anio, mes, DIA_INICIO_CICLO) - timedelta(days=1)
+
+
+def limites_ciclo(fecha=None):
+    """(inicio, fin) del ciclo que contiene `fecha`, como cadenas ISO."""
+    ini = inicio_ciclo(fecha)
+    return ini.isoformat(), fin_ciclo(ini).isoformat()
+
+
+def etiqueta_ciclo(fecha=None) -> str:
+    """
+    Etiqueta 'MM-YYYY' del ciclo, tomada de su mes de INICIO.
+
+    El ciclo 14-sep → 13-oct se etiqueta '09-2026' porque lo financian los
+    sueldos de septiembre, que es como la pareja lo piensa.
+    """
+    ini = inicio_ciclo(fecha)
+    return f"{ini.month:02d}-{ini.year}"
+
+
+def desplazar_ciclos(inicio: date, n: int) -> date:
+    """Devuelve el inicio del ciclo n posiciones después (o antes, si n<0)."""
+    total = inicio.year * 12 + (inicio.month - 1) + n
+    return date(total // 12, total % 12 + 1, DIA_INICIO_CICLO)
+
 
 def _empty_df(columns: list) -> pd.DataFrame:
     """Retorna un DataFrame vacío con las columnas especificadas."""

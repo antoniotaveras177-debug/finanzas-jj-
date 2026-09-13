@@ -6,7 +6,7 @@ Gráficos: Plotly | Base de datos: Google Sheets via gspread
 
 import os
 import logging
-from datetime import datetime
+from datetime import date, datetime
 
 import dash
 from dash import dcc, html, Input, Output, State, callback_context, no_update, dash_table
@@ -15,7 +15,8 @@ import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
 
-from database import db
+from database import (db, DIA_INICIO_CICLO, inicio_ciclo, fin_ciclo,
+                      etiqueta_ciclo, desplazar_ciclos)
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -88,40 +89,89 @@ def crear_filtro_tiempo() -> dbc.Card:
                     dbc.Select(
                         id="filtro-periodo",
                         options=[
-                            {"label": "📅 Mes Actual", "value": "mes_actual"},
-                            {"label": "🗓️ Trimestre Actual", "value": "trimestre_actual"},
-                            {"label": "📆 Año Actual", "value": "anio_actual"},
+                            {"label": "📅 Ciclo Actual", "value": "mes_actual"},
+                            {"label": "🗓️ Trimestre (3 ciclos)", "value": "trimestre_actual"},
+                            {"label": "📆 Año (12 ciclos)", "value": "anio_actual"},
                             {"label": "⏳ Todo el Historial", "value": "todo"},
                         ],
                         value="mes_actual",
                     )
                 ], xs=12, md=4),
             ], align="center"),
+            html.Div(id="rango-activo", className="fw-bold text-primary small mt-2"),
             html.Small(
-                "Afecta a los gráficos, al semáforo y al gasto del período. "
-                "Los saldos de cuentas y el patrimonio siempre muestran el estado actual.",
-                className="text-muted d-block mt-2",
+                [
+                    f"Un «mes» va del día {DIA_INICIO_CICLO} al "
+                    f"{DIA_INICIO_CICLO - 1} del mes siguiente, porque los "
+                    "sueldos entran a mitad de mes. ",
+                    "Afecta a los gráficos, al semáforo y al gasto del período; "
+                    "los saldos de cuentas y el patrimonio siempre muestran el "
+                    "estado actual.",
+                ],
+                className="text-muted d-block",
             ),
         ])
     ], className="shadow-sm mb-4")
 
+# Nombres de mes en español: strftime("%b") depende del idioma del sistema y
+# en Render saldría en inglés.
+MESES_ABREV = ["ene", "feb", "mar", "abr", "may", "jun",
+               "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def fecha_es(f) -> str:
+    """'2026-09-14' -> '14 sep 2026'."""
+    d = date.fromisoformat(str(f)[:10]) if isinstance(f, str) else f
+    return f"{d.day} {MESES_ABREV[d.month - 1]} {d.year}"
+
+
+def ciclo_es(ini) -> str:
+    """Nombre corto del ciclo a partir de su fecha de inicio: 'sep 2026'."""
+    return f"{MESES_ABREV[ini.month - 1]} {ini.year}"
+
+
 def obtener_fechas_filtro(periodo: str):
-    """Convierte la selección del dropdown en fechas de inicio y fin."""
-    hoy = datetime.now()
-    if periodo == "mes_actual":
-        inicio = hoy.replace(day=1).strftime("%Y-%m-%d")
-        mes_sig, anio_sig = (hoy.month % 12) + 1, hoy.year + (1 if hoy.month == 12 else 0)
-        fin = (datetime(anio_sig, mes_sig, 1) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-    elif periodo == "trimestre_actual":
-        q = (hoy.month - 1) // 3 + 1
-        inicio = datetime(hoy.year, 3 * q - 2, 1).strftime("%Y-%m-%d")
-        mes_sig, anio_sig = (3 * q) % 12 + 1, hoy.year + (1 if 3 * q == 12 else 0)
-        fin = (datetime(anio_sig, mes_sig, 1) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    """
+    Convierte la selección del dropdown en fechas de inicio y fin.
+
+    Todo se cuenta por CICLOS FINANCIEROS (del día 14 al 13 del mes siguiente),
+    no por meses naturales: los sueldos entran entre el 14 y el 29, así que los
+    gastos que financian se extienden al mes natural siguiente.
+    """
+    ini_actual = inicio_ciclo()
+    if periodo == "trimestre_actual":
+        # Trimestre natural del mes que etiqueta al ciclo en curso: 3 ciclos.
+        primer_mes = 3 * ((ini_actual.month - 1) // 3)      # 0, 3, 6 o 9
+        primero = desplazar_ciclos(ini_actual, primer_mes - (ini_actual.month - 1))
+        ultimo = desplazar_ciclos(primero, 2)
     elif periodo == "anio_actual":
-        inicio, fin = f"{hoy.year}-01-01", f"{hoy.year}-12-31"
-    else: # todo
-        inicio, fin = "2000-01-01", "2099-12-31"
-    return inicio, fin
+        # Los 12 ciclos etiquetados con el año en curso.
+        primero = desplazar_ciclos(ini_actual, 1 - ini_actual.month)
+        ultimo = desplazar_ciclos(primero, 11)
+    elif periodo == "todo":
+        return "2000-01-01", "2099-12-31"
+    else:  # mes_actual = ciclo en curso
+        primero = ultimo = ini_actual
+    return primero.isoformat(), fin_ciclo(ultimo).isoformat()
+
+
+def etiquetas_ciclos_rango(inicio: str, fin: str):
+    """
+    Etiquetas 'MM-YYYY' de los ciclos que caen dentro del rango.
+
+    El presupuesto se casa por etiqueta exacta, no por rango de meses: un ciclo
+    (14 sep → 13 oct) toca dos meses naturales, así que filtrar por mes
+    arrastraría también el presupuesto de octubre.
+    None = no filtrar (opción "Todo el Historial").
+    """
+    if inicio <= "2000-01-01" and fin >= "2099-12-31":
+        return None
+    actual, ultimo = inicio_ciclo(inicio), inicio_ciclo(fin)
+    etiquetas = []
+    while actual <= ultimo and len(etiquetas) < 600:
+        etiquetas.append(f"{actual.month:02d}-{actual.year}")
+        actual = desplazar_ciclos(actual, 1)
+    return etiquetas
 
 
 # ── Filtro de período: helpers compartidos ───────────────────────────────────
@@ -129,9 +179,9 @@ def obtener_fechas_filtro(periodo: str):
 # recorte los datos exactamente igual.
 
 ETIQUETAS_PERIODO = {
-    "mes_actual":       "Mes Actual",
-    "trimestre_actual": "Trimestre Actual",
-    "anio_actual":      "Año Actual",
+    "mes_actual":       "Ciclo Actual",
+    "trimestre_actual": "Trimestre (3 ciclos)",
+    "anio_actual":      "Año (12 ciclos)",
     "todo":             "Todo el Historial",
 }
 
@@ -151,15 +201,17 @@ def etiqueta_periodo(rango: dict) -> str:
 
 def etiqueta_periodo_corta(rango: dict) -> str:
     """Versión compacta del período, para el centro del donut."""
-    hoy = datetime.now()
     periodo = (rango or {}).get("periodo") or "mes_actual"
+    # Se deriva del ciclo, no del día de hoy: el 13 de septiembre seguimos
+    # dentro del ciclo de agosto.
+    ini = inicio_ciclo((rango or {}).get("inicio"))
     if periodo == "trimestre_actual":
-        return f"T{(hoy.month - 1) // 3 + 1} {hoy.year}"
+        return f"T{(ini.month - 1) // 3 + 1} {ini.year}"
     if periodo == "anio_actual":
-        return str(hoy.year)
+        return str(ini.year)
     if periodo == "todo":
         return "Histórico"
-    return hoy.strftime("%b %Y")
+    return ciclo_es(ini)
 
 
 def df_tx_periodo(txs_data, rango) -> pd.DataFrame:
@@ -177,15 +229,23 @@ def df_tx_periodo(txs_data, rango) -> pd.DataFrame:
 
 
 def df_presup_periodo(presup_data, rango) -> pd.DataFrame:
-    """Líneas de presupuesto cuyo Mes_Anio cae dentro del período seleccionado."""
+    """
+    Líneas de presupuesto de los ciclos incluidos en el período.
+
+    Se casa por etiqueta exacta ('09-2026'). Filtrar por rango de meses sería
+    incorrecto: el ciclo 14 sep → 13 oct toca septiembre Y octubre, así que
+    arrastraría también el presupuesto de octubre.
+    """
     df = pd.DataFrame(presup_data or [])
     if df.empty or "Mes_Anio" not in df.columns:
         return df
     inicio, fin = rango_o_defecto(rango)
-    meses = pd.to_datetime(df["Mes_Anio"], format="%m-%Y", errors="coerce").dt.to_period("M")
-    mask = ((meses >= pd.to_datetime(inicio).to_period("M")) &
-            (meses <= pd.to_datetime(fin).to_period("M")))
-    return df[mask.fillna(False)].copy()
+    etiquetas = (rango or {}).get("etiquetas")
+    if etiquetas is None and not (rango or {}).get("periodo") == "todo":
+        etiquetas = etiquetas_ciclos_rango(inicio, fin)
+    if etiquetas is None:          # "Todo el Historial": no se filtra
+        return df.copy()
+    return df[df["Mes_Anio"].astype(str).isin(etiquetas)].copy()
 
 def kpi_card(titulo: str, valor: str, subtitulo: str, icono: str, color: str) -> dbc.Card:
     """Genera una tarjeta KPI con ícono y valor principal."""
@@ -525,7 +585,7 @@ def crear_seccion_graficos() -> html.Div:
                 dbc.Card([
                     dbc.CardHeader([
                         html.I(className="fas fa-chart-bar me-2"),
-                        "Ingresos vs. Egresos por Mes ",
+                        "Ingresos vs. Egresos por Ciclo ",
                         html.Span(id="periodo-barras", className="text-muted fw-normal"),
                     ]),
                     dbc.CardBody([
@@ -907,7 +967,23 @@ def actualizar_cuentas(cuentas_data):
 def filtrar_fechas_locales(periodo):
     if not periodo: periodo = "mes_actual"
     inicio, fin = obtener_fechas_filtro(periodo)
-    return {"inicio": inicio, "fin": fin, "periodo": periodo}
+    return {"inicio": inicio, "fin": fin, "periodo": periodo,
+            "etiquetas": etiquetas_ciclos_rango(inicio, fin)}
+
+@app.callback(
+    Output("rango-activo", "children"),
+    Input("store-rango-fechas", "data"),
+)
+def mostrar_rango_activo(rango):
+    """Muestra las fechas reales del período: el ciclo no es obvio de memoria."""
+    if not rango or not rango.get("inicio"):
+        return ""
+    if rango.get("periodo") == "todo":
+        return "Todas las transacciones registradas"
+    n = len(rango.get("etiquetas") or [])
+    sufijo = f"  ·  {n} ciclos" if n > 1 else ""
+    return f"Del {fecha_es(rango['inicio'])} al {fecha_es(rango['fin'])}{sufijo}"
+
 
 # ── 5. Guardar transacción (Insertar o Actualizar) ────────────────────────────
 
@@ -1178,21 +1254,20 @@ def actualizar_grafico_mensual(txs, rango):
         if df.empty or not {"Fecha", "Tipo", "Monto"}.issubset(df.columns):
             return fig
 
-        # Se agrupa por periodo real en vez de por la etiqueta "%b %Y". El
-        # código anterior ordenaba volviendo a parsear esa etiqueta, algo que
-        # depende del idioma del sistema y dejaba los meses desordenados.
-        df["Periodo"] = pd.to_datetime(df["Fecha"], errors="coerce").dt.to_period("M")
-        df = df[df["Periodo"].notna()]
+        # Se agrupa por CICLO financiero (14 → 13), no por mes natural, para
+        # que las barras cuadren con el resto del dashboard.
+        df["CicloIni"] = df["Fecha"].astype(str).map(inicio_ciclo)
+        df = df[df["CicloIni"].notna()]
 
         pivot = df[df["Tipo"].isin(["Ingreso", "Egreso"])].groupby(
-            ["Periodo", "Tipo"]
+            ["CicloIni", "Tipo"]
         )["Monto"].sum().reset_index()
 
         if pivot.empty:
             return fig
 
-        pivot = pivot.sort_values("Periodo")
-        pivot["Mes"] = pivot["Periodo"].dt.strftime("%b %Y")
+        pivot = pivot.sort_values("CicloIni")
+        pivot["Mes"] = pivot["CicloIni"].map(ciclo_es)
         orden_meses = list(dict.fromkeys(pivot["Mes"]))
 
         fig = go.Figure()
@@ -1210,7 +1285,7 @@ def actualizar_grafico_mensual(txs, rango):
             ))
 
         layout = _layout_base()
-        layout["xaxis"] = dict(layout["xaxis"], title="Mes",
+        layout["xaxis"] = dict(layout["xaxis"], title="Ciclo",
                                categoryorder="array", categoryarray=orden_meses)
         layout["yaxis"] = dict(layout["yaxis"], title="Monto (RD$)")
         fig.update_layout(
@@ -1393,7 +1468,7 @@ def guardar_presupuesto(n_clicks, cat, monto, porc, n_intervals):
         return True, "Debes seleccionar una categoría e ingresar un monto.", "warning", no_update
     
     porc = float(porc) if porc else 0.0
-    mes_actual = datetime.now().strftime("%m-%Y")
+    mes_actual = etiqueta_ciclo()   # etiqueta del ciclo en curso, no del mes natural
     
     exito = db.upsert_presupuesto(mes_actual, cat, float(monto), porc)
     if exito:
