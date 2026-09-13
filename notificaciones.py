@@ -18,6 +18,8 @@ import hmac
 import smtplib
 import hashlib
 import logging
+
+import requests
 from datetime import date, timedelta
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -33,6 +35,13 @@ SMTP_USER = os.environ.get("SMTP_USER", "").strip()
 # espacios: ninguna clave SMTP legítima los lleva dentro.
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "").strip().replace(" ", "")
 REMITENTE_NOMBRE = os.environ.get("REMITENTE_NOMBRE", "Finanzas JJ")
+
+# Muchos alojamientos (Render entre ellos) bloquean los puertos SMTP salientes
+# y la conexión falla con "Network is unreachable". Con BREVO_API_KEY el envío
+# pasa por HTTPS (puerto 443), que nunca se bloquea.
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "").strip()
+# Remitente para la API HTTP. Debe ser un correo verificado en Brevo.
+REMITENTE_CORREO = os.environ.get("REMITENTE_CORREO", "").strip() or SMTP_USER
 
 # "Jose:jose@x.com,Jeanny:jeanny@y.com"
 CORREOS_RAW = os.environ.get("CORREOS_RESPONSABLES", "")
@@ -59,13 +68,22 @@ def correos_responsables() -> dict:
     return salida
 
 
+def via_http() -> bool:
+    """True si el envío va por la API HTTPS de Brevo en vez de por SMTP."""
+    return bool(BREVO_API_KEY)
+
+
 def configurado() -> tuple:
     """(True, '') si se puede enviar correo; (False, motivo) si falta algo."""
     faltan = []
-    if not SMTP_USER:
-        faltan.append("SMTP_USER")
-    if not SMTP_PASSWORD:
-        faltan.append("SMTP_PASSWORD")
+    if via_http():
+        if not REMITENTE_CORREO:
+            faltan.append("REMITENTE_CORREO (o SMTP_USER)")
+    else:
+        if not SMTP_USER:
+            faltan.append("SMTP_USER")
+        if not SMTP_PASSWORD:
+            faltan.append("SMTP_PASSWORD")
     if not correos_responsables():
         faltan.append("CORREOS_RESPONSABLES")
     if faltan:
@@ -299,6 +317,43 @@ def _motivo(e: Exception) -> str:
 
 
 def _enviar(destino: str, asunto: str, texto: str, html: str) -> None:
+    """Envía por HTTPS si hay BREVO_API_KEY; si no, por SMTP."""
+    if via_http():
+        _enviar_por_http(destino, asunto, texto, html)
+    else:
+        _enviar_por_smtp(destino, asunto, texto, html)
+
+
+def _enviar_por_http(destino: str, asunto: str, texto: str, html: str) -> None:
+    """
+    Envío por la API de Brevo. Va por el puerto 443, así que funciona en
+    alojamientos que bloquean SMTP.
+    """
+    r = requests.post(
+        "https://api.brevo.com/v3/smtp/email",
+        headers={"api-key": BREVO_API_KEY, "accept": "application/json",
+                 "content-type": "application/json"},
+        json={
+            "sender": {"name": REMITENTE_NOMBRE, "email": REMITENTE_CORREO},
+            "to": [{"email": destino}],
+            "subject": asunto,
+            "textContent": texto,
+            "htmlContent": html,
+        },
+        timeout=30,
+    )
+    if r.status_code >= 400:
+        # Brevo explica el motivo en 'message'; sin eso no se distingue una
+        # clave inválida de un remitente sin verificar.
+        detalle = ""
+        try:
+            detalle = r.json().get("message", "")
+        except Exception:
+            detalle = (r.text or "")[:200]
+        raise RuntimeError(f"Brevo respondió {r.status_code}: {detalle[:200]}")
+
+
+def _enviar_por_smtp(destino: str, asunto: str, texto: str, html: str) -> None:
     msg = EmailMessage()
     msg["Subject"] = asunto
     msg["From"] = formataddr((REMITENTE_NOMBRE, SMTP_USER))

@@ -268,3 +268,68 @@ def test_el_error_smtp_explica_la_causa(db, correo_configurado, monkeypatch,
 
     assert not resultado["ok"]
     assert any(fragmento in f for f in resultado["fallidos"]), resultado["fallidos"]
+
+
+# ── Envío por HTTPS (alojamientos que bloquean SMTP) ─────────────────────────
+
+@pytest.fixture
+def brevo(monkeypatch):
+    """Configura el envío por HTTPS y captura las peticiones."""
+    monkeypatch.setattr(N, "BREVO_API_KEY", "clave-de-prueba")
+    monkeypatch.setattr(N, "REMITENTE_CORREO", "finanzas@jj.com")
+    monkeypatch.setattr(N, "CORREOS_RAW", "Jose:jose@x.com,Jeanny:jeanny@y.com")
+    peticiones = []
+
+    class RespuestaOK:
+        status_code = 201
+        def json(self): return {"messageId": "<abc>"}
+
+    def post_falso(url, headers=None, json=None, timeout=None):
+        peticiones.append({"url": url, "headers": headers, "cuerpo": json})
+        return RespuestaOK()
+
+    monkeypatch.setattr(N.requests, "post", post_falso)
+    return peticiones
+
+
+def test_con_clave_de_brevo_se_envia_por_https(db, brevo):
+    # Render bloquea los puertos SMTP salientes; el 443 nunca se bloquea.
+    resultado = N.enviar_alertas_diarias(db, AYER)
+
+    assert resultado["ok"]
+    assert sorted(resultado["enviados"]) == ["Jeanny", "Jose"]
+    assert len(brevo) == 2
+    assert brevo[0]["url"].startswith("https://api.brevo.com")
+    assert brevo[0]["headers"]["api-key"] == "clave-de-prueba"
+    assert brevo[0]["cuerpo"]["sender"]["email"] == "finanzas@jj.com"
+    assert "htmlContent" in brevo[0]["cuerpo"]
+    assert "textContent" in brevo[0]["cuerpo"]
+
+
+def test_sin_clave_de_brevo_se_sigue_usando_smtp(monkeypatch):
+    monkeypatch.setattr(N, "BREVO_API_KEY", "")
+    assert N.via_http() is False
+
+
+def test_un_error_de_brevo_explica_la_causa(db, brevo, monkeypatch):
+    class Mala:
+        status_code = 401
+        text = ""
+        def json(self): return {"message": "Key not found"}
+
+    monkeypatch.setattr(N.requests, "post", lambda *a, **k: Mala())
+    resultado = N.enviar_alertas_diarias(db, AYER)
+
+    assert not resultado["ok"]
+    assert any("401" in f and "Key not found" in f for f in resultado["fallidos"])
+
+
+def test_por_https_no_hace_falta_contrasena_smtp(monkeypatch):
+    monkeypatch.setattr(N, "BREVO_API_KEY", "clave")
+    monkeypatch.setattr(N, "REMITENTE_CORREO", "a@b.com")
+    monkeypatch.setattr(N, "SMTP_USER", "")
+    monkeypatch.setattr(N, "SMTP_PASSWORD", "")
+    monkeypatch.setattr(N, "CORREOS_RAW", "Jose:jose@x.com")
+
+    ok, motivo = N.configurado()
+    assert ok, motivo

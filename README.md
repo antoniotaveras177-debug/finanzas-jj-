@@ -85,6 +85,8 @@ cp .env.example .env
 | `GEMINI_API_KEY` | Motor de respaldo, con capa gratuita ([AI Studio](https://aistudio.google.com/apikey)) |
 | `MODELO_ANTHROPIC` / `MODELO_GEMINI` | Modelos a usar (por defecto `claude-opus-5` y `gemini-3.6-flash`) |
 | `MAX_BYTES_FACTURA` | Tamaño máximo del archivo subido (por defecto 5 MB) |
+| `BREVO_API_KEY` | Envío por HTTPS. **Necesario si el alojamiento bloquea SMTP** |
+| `REMITENTE_CORREO` | Remitente verificado en Brevo (por defecto, `SMTP_USER`) |
 | `SMTP_HOST` / `SMTP_PORT` | Servidor de correo saliente (por defecto `smtp.gmail.com` y `587`) |
 | `SMTP_USER` / `SMTP_PASSWORD` | Usuario y contraseña del servidor de correo |
 | `CORREOS_RESPONSABLES` | `Jose:jose@x.com,Jeanny:jeanny@y.com` |
@@ -141,6 +143,26 @@ También se puede validar desde la tarjeta **Validación diaria** del dashboard.
 
 Los enlaces del correo van **firmados con HMAC**, así que nadie puede validar
 en nombre de otro conociendo la URL.
+
+#### ⚠️ Si el alojamiento bloquea SMTP
+
+**Render bloquea los puertos SMTP salientes**, y probablemente otros PaaS
+también. El síntoma es inconfundible:
+
+```
+error de red hacia smtp.gmail.com:587 [OSError: [Errno 101] Network is unreachable]
+```
+
+No hay ajuste de SMTP que lo resuelva: el puerto está cerrado desde fuera. La
+solución es enviar por **HTTPS (puerto 443)**, que nunca se bloquea.
+
+1. Crea una cuenta gratuita en [Brevo](https://www.brevo.com) — 300 correos/día.
+2. Verifica tu correo como remitente en *Senders & IPs*.
+3. Genera una API key en *SMTP & API → API Keys*.
+4. Define `BREVO_API_KEY` y `REMITENTE_CORREO`.
+
+Con `BREVO_API_KEY` definida, el envío pasa por HTTPS y `SMTP_HOST`,
+`SMTP_PORT` y `SMTP_PASSWORD` dejan de usarse. Sin ella, se sigue usando SMTP.
 
 #### Con qué cuenta se envía
 
