@@ -485,6 +485,11 @@ endpoints internos que devuelven los datos.
 python seguridad.py
 ```
 
+**No hace falta instalar nada.** El asistente usa solo la biblioteca estándar
+de Python, así que corre en cualquier ordenador con Python, sin `pip install`
+ni el resto del proyecto: basta con ese fichero. (Flask solo hace falta para
+*servir* la app, no para generar las contraseñas.)
+
 El asistente pide las contraseñas (no se ven al teclearlas), las convierte en
 hash y escribe las variables listas para copiar:
 
@@ -590,10 +595,10 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**241 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**242 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
-Entre ellas, 75 son de control de acceso (`tests/test_seguridad.py`) y están
+Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
 escritas desde fuera, como lo intentaría alguien que conoce la URL: sin cookie,
 con la cookie de otro, con la contraseña equivocada, con un código caducado. No
 comprueban que el login funcione, sino que **lo que debe fallar, falla**.
@@ -603,7 +608,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 241 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 242 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
