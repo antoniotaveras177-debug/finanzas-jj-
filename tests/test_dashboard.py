@@ -21,6 +21,9 @@ PRESUPUESTO = [
 BALANCES = {"balances": {}, "deuda_tc": 7777.0, "total_ahorro": 8888.0,
             "disponible": 9999.0, "gasto_mes": 1000.0}
 
+# Disponible · deuda TC · ahorrado · presupuesto consumido · presupuesto vs ingresos
+TARJETAS_KPI = 5
+
 
 @pytest.mark.parametrize("periodo, gasto", [
     ("mes_actual", 1000.0),        # solo el ciclo en curso
@@ -32,6 +35,42 @@ def test_el_kpi_de_gasto_sigue_al_periodo(app_mod, periodo, gasto):
     rango = app_mod.filtrar_fechas_locales(periodo)
     tarjetas = app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, TRANSACCIONES, rango)
     assert f"{gasto:,.2f}" in textos(tarjetas[3])
+
+
+def test_el_presupuesto_se_compara_con_los_ingresos_del_periodo(app_mod):
+    """
+    Sirve para ver, antes de gastarlo, si lo presupuestado cabe en lo que entra.
+    En el ciclo en curso entran 50.000 y hay 5.000 presupuestados: un 10%.
+    """
+    rango = app_mod.filtrar_fechas_locales("mes_actual")
+    tarjetas = app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, TRANSACCIONES, rango)
+    texto = textos(tarjetas[4])
+
+    assert "10.0%" in texto
+    assert "sobran" in texto, "con margen, se dice cuánto sobra"
+
+
+def test_si_el_presupuesto_supera_los_ingresos_se_avisa(app_mod):
+    # 60.000 presupuestados contra 50.000 de sueldo: el plan no cabe.
+    presupuesto = [{"Mes_Anio": etiqueta_de_ciclo(0), "Categoria": "Hogar",
+                    "Presupuesto_Asignado": 60000, "Porcentaje_Tope": 0}]
+    rango = app_mod.filtrar_fechas_locales("mes_actual")
+    texto = textos(app_mod.actualizar_kpis(BALANCES, presupuesto,
+                                           TRANSACCIONES, rango)[4])
+
+    assert "120.0%" in texto
+    assert "faltan" in texto
+
+
+def test_sin_ingresos_el_porcentaje_no_revienta(app_mod):
+    # Dividir entre cero: un ciclo sin sueldo registrado no puede tumbar el KPI.
+    solo_gastos = [t for t in TRANSACCIONES if t["Tipo"] != "Ingreso"]
+    rango = app_mod.filtrar_fechas_locales("mes_actual")
+    texto = textos(app_mod.actualizar_kpis(BALANCES, PRESUPUESTO,
+                                           solo_gastos, rango)[4])
+
+    assert "0%" in texto
+    assert "sin ingresos" in texto
 
 
 def test_los_saldos_no_dependen_del_filtro(app_mod):
@@ -114,9 +153,9 @@ def test_datos_incompletos_no_rompen_el_dashboard(app_mod, datos):
     rango = app_mod.filtrar_fechas_locales("todo")
     assert app_mod.actualizar_donut(datos, rango) is not None
     assert app_mod.actualizar_grafico_mensual(datos, rango) is not None
-    assert len(app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, datos, rango)) == 4
+    assert len(app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, datos, rango)) == TARJETAS_KPI
 
 
 def test_sin_rango_seleccionado_se_asume_el_ciclo_en_curso(app_mod):
-    assert len(app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, TRANSACCIONES, None)) == 4
+    assert len(app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, TRANSACCIONES, None)) == TARJETAS_KPI
     assert app_mod.actualizar_donut(TRANSACCIONES, None) is not None

@@ -79,9 +79,19 @@ COLS_TRANSACCIONES = [
     "Categoria", "Subcategoria", "Cuenta_Origen", "Detalle", "Monto"
 ]
 
-COLS_CUENTAS = [
+COLS_CUENTAS_BASE = [
     "Nombre_Cuenta", "Tipo_Cuenta", "Balance_Inicial"
 ]
+
+# Columnas de las tarjetas de crédito. Son opcionales: la app las añade sola a
+# la hoja y, mientras estén vacías, la deuda se sigue calculando sumando los
+# movimientos. En cuanto se escribe el tope, la deuda pasa a ser
+# `tope - disponible`, que es lo que dice el banco.
+COLS_CUENTAS_TC = [
+    "Limite_Credito", "Disponible_Credito"
+]
+
+COLS_CUENTAS = COLS_CUENTAS_BASE + COLS_CUENTAS_TC
 
 COLS_PRESUPUESTO = [
     "Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"
@@ -245,8 +255,39 @@ class GoogleSheetsDB:
             return False
         for key in SHEET_NAMES:
             self._get_worksheet(key)
+        self._asegurar_columnas("cuentas", COLS_CUENTAS)
         logger.info("Hojas verificadas/inicializadas correctamente.")
         return True
+
+    def _asegurar_columnas(self, sheet_key: str, columnas: list) -> None:
+        """
+        Añade a la derecha las columnas que falten en una hoja que ya existe.
+
+        Sin esto, una columna nueva obligaría a editar la hoja a mano antes de
+        desplegar, y hasta entonces la lectura fallaría. Así la hoja se pone al
+        día sola y las columnas nuevas quedan vacías hasta que alguien las
+        rellene. Nunca borra ni reordena lo que ya hay.
+        """
+        ws = self._get_worksheet(sheet_key)
+        if ws is None:
+            return
+        try:
+            actuales = [c.strip() for c in (ws.row_values(1) or [])]
+            faltan = [c for c in columnas if c not in actuales]
+            if not faltan:
+                return
+            inicio = len(actuales) + 1
+            ws.update(
+                range_name=gspread.utils.rowcol_to_a1(1, inicio),
+                values=[faltan],
+            )
+            logger.info(f"Columnas añadidas a '{SHEET_NAMES[sheet_key]}': "
+                        f"{', '.join(faltan)}")
+            self.invalidar_cache()
+        except Exception as e:
+            # Que no se pueda ampliar la hoja no puede impedir que la app
+            # arranque: se sigue leyendo lo que haya.
+            logger.error(f"No se pudieron añadir columnas a '{sheet_key}': {e}")
 
     # ══════════════════════════════════════════════════════════════════════════
     #  TRANSACCIONES — CRUD
@@ -377,12 +418,16 @@ class GoogleSheetsDB:
         if ws is None:
             return _empty_df(COLS_CUENTAS)
         try:
-            data = ws.get_all_records(expected_headers=COLS_CUENTAS)
+            # Solo se exigen las columnas de siempre: las de tarjeta son
+            # opcionales y puede que la hoja todavía no las tenga. Exigirlas
+            # haría fallar la lectura entera en vez de degradar con elegancia.
+            data = ws.get_all_records(expected_headers=COLS_CUENTAS_BASE)
             df = pd.DataFrame(data) if data else _empty_df(COLS_CUENTAS)
             for col in COLS_CUENTAS:
                 if col not in df.columns:
-                    df[col] = 0 if col == "Balance_Inicial" else ""
-            df["Balance_Inicial"] = df["Balance_Inicial"].map(_parse_monto)
+                    df[col] = "" if col in ("Nombre_Cuenta", "Tipo_Cuenta") else 0
+            for col in ["Balance_Inicial"] + COLS_CUENTAS_TC:
+                df[col] = df[col].map(_parse_monto)
             logger.info(f"Leídas {len(df)} cuentas.")
             self._cache_set("cuentas", df)
             return df
@@ -571,6 +616,8 @@ class GoogleSheetsDB:
                 balances[nombre] = {
                     "tipo":    row["Tipo_Cuenta"],
                     "balance": _parse_monto(row["Balance_Inicial"]),
+                    "limite":  _parse_monto(row.get("Limite_Credito", 0)),
+                    "disponible_tc": _parse_monto(row.get("Disponible_Credito", 0)),
                 }
 
             if not df_tx.empty:
@@ -603,7 +650,7 @@ class GoogleSheetsDB:
                                 balances[destino]["balance"] += monto
 
             # ── Métricas agregadas ─────────────────────────────────────────
-            deuda_tc     = sum(v["balance"] for v in balances.values() if v["tipo"] == "Tarjeta de Crédito")
+            deuda_tc, tope_tc, credito_disponible, deducidas = _deuda_tarjetas(balances)
             total_ahorro = sum(v["balance"] for v in balances.values() if v["tipo"] in TIPOS_AHORRO)
             disponible   = sum(v["balance"] for v in balances.values() if v["tipo"] == "Cuenta de Ahorro")
 
@@ -622,6 +669,9 @@ class GoogleSheetsDB:
             return {
                 "balances":     balances,
                 "deuda_tc":     abs(float(deuda_tc)),
+                "tope_tc":      float(tope_tc),
+                "credito_disponible": float(credito_disponible),
+                "tarjetas_deducidas": deducidas,
                 "total_ahorro": float(total_ahorro),
                 "disponible":   float(disponible),
                 "gasto_mes":    gasto_mes,
@@ -629,7 +679,8 @@ class GoogleSheetsDB:
         except Exception as e:
             logger.error(f"Error al calcular balances: {e}")
             return {
-                "balances": {}, "deuda_tc": 0,
+                "balances": {}, "deuda_tc": 0, "tope_tc": 0,
+                "credito_disponible": 0, "tarjetas_deducidas": 0,
                 "total_ahorro": 0, "disponible": 0, "gasto_mes": 0
             }
 
@@ -873,6 +924,50 @@ def _parse_monto(valor) -> float:
     except ValueError:
         return 0.0
     return -numero if negativo else numero
+
+
+def _deuda_tarjetas(balances: dict) -> tuple:
+    """
+    Deuda, tope y crédito disponible del conjunto de tarjetas de crédito.
+
+    Dos formas de saber cuánto se debe, y se prefiere la primera:
+
+    1. **Tope menos disponible.** Si la tarjeta tiene `Limite_Credito` escrito
+       en la hoja, la deuda sale de restarle el `Disponible_Credito` que dice
+       el banco. Es la cifra real, con sus intereses y sus cargos, y no se
+       desvía porque a alguien se le olvidara apuntar una compra.
+    2. **Sumando los movimientos.** Si no hay tope, se usa el saldo que la app
+       ha ido calculando, como hasta ahora. Así una tarjeta sin configurar
+       sigue contando.
+
+    Devuelve (deuda, tope, disponible, cuántas tarjetas usaron la forma 1).
+    """
+    deducida = tope = disponible = 0.0
+    por_movimientos = 0.0
+    deducidas = 0
+
+    for nombre, datos in balances.items():
+        if datos.get("tipo") != "Tarjeta de Crédito":
+            continue
+
+        limite = float(datos.get("limite") or 0)
+        if limite > 0:
+            libre = float(datos.get("disponible_tc") or 0)
+            # Un disponible mayor que el tope solo puede ser una errata al
+            # teclear: se muestra deuda cero, que canta lo bastante.
+            if libre > limite:
+                logger.warning(f"'{nombre}': el disponible ({libre}) supera al "
+                               f"tope ({limite}). Revisa la hoja de cuentas.")
+            deducida += max(0.0, limite - libre)
+            tope += limite
+            disponible += min(libre, limite)
+            deducidas += 1
+        else:
+            por_movimientos += float(datos.get("balance") or 0)
+
+    # El abs() va sobre la suma, no sobre cada tarjeta: es como se ha calculado
+    # siempre, y así una tarjeta pagada de más compensa a otra con deuda.
+    return deducida + abs(por_movimientos), tope, disponible, deducidas
 
 
 def _resolver_cuenta_destino(tx, balances: dict, origen: str) -> Optional[str]:

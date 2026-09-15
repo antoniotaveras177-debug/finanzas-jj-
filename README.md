@@ -28,7 +28,8 @@ finanzas_pareja/
 │
 ├── assets/
 │   ├── styles.css            # Estilos personalizados (Nunito, KPIs, responsive)
-│   └── sesion.js             # Lleva al acceso si la sesión caduca con la página abierta
+│   ├── sesion.js             # Lleva al acceso si la sesión caduca con la página abierta
+│   └── navbar.js             # Encoge la cinta superior al bajar, en el móvil
 │
 └── credentials/              # ← NUNCA subir a Git
     └── service_account.json  # Credenciales de Google Cloud Service Account
@@ -45,11 +46,13 @@ finanzas_pareja/
    | Hoja | Columnas |
    |------|----------|
    | `Transacciones` | ID_Tx, Fecha, Responsable, Tipo, Categoria, Subcategoria, Cuenta_Origen, Detalle, Monto |
-   | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial |
+   | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito, Disponible_Credito |
    | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
    | `Validaciones_Diarias` | Fecha, Responsable, Estado, Comentario, Timestamp |
 
-   La hoja `Validaciones_Diarias` se crea sola la primera vez que se usa.
+   La hoja `Validaciones_Diarias` se crea sola la primera vez que se usa, y las
+   columnas `Limite_Credito` y `Disponible_Credito` se añaden solas al arrancar
+   si todavía no están. Ver **Deuda de las tarjetas** más abajo.
 
 2. **Crear un proyecto en Google Cloud Console** → https://console.cloud.google.com
 
@@ -177,6 +180,9 @@ El correo trae dos botones:
 | ✎ Faltan gastos | Lleva a la app para añadir lo que falte |
 
 También se puede validar desde la tarjeta **Validación diaria** del dashboard.
+En cuanto **validan los dos**, los botones desaparecen y la tarjeta pasa a decir
+«Día cerrado: validado por los dos», con quién confirmó y a qué hora. Dejar los
+botones ahí solo invitaría a validar dos veces lo mismo.
 
 Los enlaces del correo van **firmados con HMAC**, así que nadie puede validar
 en nombre de otro conociendo la URL.
@@ -391,6 +397,40 @@ docker-compose down
 > Si prefieres una columna dedicada, añade `Cuenta_Destino` a la hoja
 > `Transacciones`: tiene prioridad sobre `Subcategoría`.
 
+#### Deuda de las tarjetas: del tope, no de los movimientos
+
+Sumar los movimientos solo da la deuda exacta si **nadie se olvida de apuntar
+una compra** — y encima ignora intereses, cargos y el consumo que el banco ya
+aplicó. Por eso, en la hoja `Cuentas_y_Tarjetas` hay dos columnas por tarjeta:
+
+| Columna | Qué se pone |
+|---------|-------------|
+| `Limite_Credito` | El tope de la tarjeta |
+| `Disponible_Credito` | Lo que el banco dice que te queda disponible |
+
+Con las dos rellenas, el dashboard muestra **`tope − disponible`**, que es la
+deuda real, y debajo de la cifra lo dice: «Tope RD$ 150,000 − disponible
+RD$ 115,700». Basta con actualizar el disponible cuando mires la app del banco.
+
+Las columnas **se añaden solas** al arrancar si no existen, y mientras estén
+vacías la tarjeta sigue calculándose sumando los movimientos, como siempre. Se
+puede configurar una tarjeta y dejar otra sin configurar: cada una va por su
+cuenta.
+
+### Presupuesto frente a los ingresos
+
+La tarjeta **Presupuesto vs Ingresos** dice qué parte de lo que entra en el
+período está ya comprometida en el presupuesto:
+
+| Lo que ves | Qué significa |
+|------------|---------------|
+| 🟢 ≤ 90% | El plan cabe en los ingresos y sobra margen |
+| 🟡 91–100% | Cabe justo: cualquier imprevisto se sale |
+| 🔴 > 100% | El presupuesto pide más de lo que entra |
+
+Debajo se dice cuánto **sobra** o cuánto **falta** en pesos. La gracia es verlo
+al planificar, no al cerrar el ciclo, que es cuando ya no tiene arreglo.
+
 ### Semáforo de Presupuesto
 | Color | Condición |
 |-------|-----------|
@@ -550,7 +590,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**220 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**241 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 75 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -563,7 +603,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 220 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 241 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al

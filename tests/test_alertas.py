@@ -2,6 +2,7 @@
 
 import pytest
 
+import app as APP
 import notificaciones as N
 
 _enviar_real = N._enviar
@@ -178,10 +179,58 @@ def test_no_se_puede_validar_en_nombre_de_otro(cliente, db_doble, correo_configu
 # ── Tarjeta del dashboard ────────────────────────────────────────────────────
 
 def test_la_tarjeta_muestra_lo_de_ayer_y_quien_valido(app_mod, db_doble):
-    etiqueta, resumen = app_mod.mostrar_resumen_validacion(MOVIMIENTOS, [])
+    etiqueta, resumen, controles = app_mod.mostrar_resumen_validacion(MOVIMIENTOS, [])
     texto = textos(resumen)
     assert "Ambos deben validar" in texto
     assert app_mod.fecha_es(app_mod.fecha_a_validar()) in etiqueta
+    assert controles == {}, "sin validar, los botones siguen a la vista"
+
+
+def _validacion(responsable, estado="completo", hora="21:35:02"):
+    """Una fila de Validaciones_Diarias del día que toca validar hoy."""
+    dia = APP.fecha_a_validar()
+    return {"Fecha": dia, "Responsable": responsable, "Estado": estado,
+            "Comentario": "", "Timestamp": f"{dia} {hora}"}
+
+
+def test_con_los_dos_validados_desaparecen_los_botones(app_mod, db_doble):
+    """
+    Validado el día por ambos, los botones sobran: dejarlos solo invita a
+    validar dos veces lo mismo. En su lugar se dice quién cerró el día y cuándo.
+    """
+    validaciones = [_validacion("Jose", hora="20:10:00"),
+                    _validacion("Jeanny", hora="21:35:02")]
+
+    _, resumen, controles = app_mod.mostrar_resumen_validacion(MOVIMIENTOS,
+                                                               validaciones)
+    texto = textos(resumen)
+
+    assert controles == {"display": "none"}
+    assert "Día cerrado" in texto
+    assert "Jose confirmó a las 20:10" in texto
+    assert "Jeanny confirmó a las 21:35" in texto
+    assert "Ambos deben validar" not in texto
+
+
+@pytest.mark.parametrize("validaciones, por_que", [
+    ([], "sin validar nadie"),
+    ([_validacion("Jose")], "falta Jeanny"),
+    ([_validacion("Jose"), _validacion("Jeanny", estado="faltan")],
+     "Jeanny dijo que faltaban gastos"),
+])
+def test_los_botones_siguen_mientras_falte_alguien(app_mod, db_doble,
+                                                   validaciones, por_que):
+    _, _, controles = app_mod.mostrar_resumen_validacion(MOVIMIENTOS, validaciones)
+    assert controles == {}, f"deberían verse: {por_que}"
+
+
+def test_el_dia_se_cierra_aunque_no_hubiera_movimientos(app_mod, db_doble):
+    # Un día sin gastos también se valida, y también se cierra.
+    validaciones = [_validacion("Jose"), _validacion("Jeanny")]
+    _, resumen, controles = app_mod.mostrar_resumen_validacion([], validaciones)
+
+    assert controles == {"display": "none"}
+    assert "Día cerrado" in textos(resumen)
 
 
 @pytest.mark.parametrize("boton, estado, color", [
