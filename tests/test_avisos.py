@@ -141,87 +141,48 @@ def test_un_fallo_de_correo_no_impide_el_aviso_al_grupo(telegram, monkeypatch):
 
 # ── Integración con la app ───────────────────────────────────────────────────
 
-def test_guardar_una_transaccion_avisa_al_grupo(app_mod, db_doble, monkeypatch):
+def _guardar(llamar, id_edicion=None):
+    """Pulsa «Guardar» por HTTP, igual que el resto de callbacks."""
+    from tests.test_transacciones import SALIDAS_GUARDAR, estado_guardar
+
+    return llamar(
+        SALIDAS_GUARDAR,
+        [("btn-guardar", "n_clicks", 1)],
+        estado_guardar(id_edicion=id_edicion) if id_edicion else estado_guardar(),
+        ["btn-guardar.n_clicks"],
+    )
+
+
+def test_guardar_una_transaccion_avisa_al_grupo(llamar, db_doble, app_mod,
+                                                monkeypatch):
     enviados = []
     monkeypatch.setattr(app_mod.avisos, "notificar_transaccion", enviados.append)
 
-    from tests.test_transacciones import SALIDAS_GUARDAR, estado_guardar
-    cliente = app_mod.app.server.test_client()
-
-    # Se ejercita por HTTP igual que el resto de callbacks.
-    def clave(salidas):
-        objetivo = [f"{i}.{p}" for i, p in salidas]
-        for k in app_mod.app.callback_map:
-            if [x.split("@")[0] for x in k.strip(".").split("...")] == objetivo:
-                return k
-        raise AssertionError(objetivo)
-
-    cliente.post("/_dash-update-component", json={
-        "output": clave(SALIDAS_GUARDAR),
-        "outputs": [{"id": i, "property": p} for i, p in SALIDAS_GUARDAR],
-        "inputs": [{"id": "btn-guardar", "property": "n_clicks", "value": 1}],
-        "state": [{"id": i, "property": p, "value": v}
-                  for i, p, v in estado_guardar()],
-        "changedPropIds": ["btn-guardar.n_clicks"],
-    })
+    _guardar(llamar)
 
     assert len(db_doble.insertadas) == 1
     assert len(enviados) == 1
     assert enviados[0]["Monto"] == 1500
 
 
-def test_editar_no_avisa(app_mod, db_doble, monkeypatch):
+def test_editar_no_avisa(llamar, db_doble, app_mod, monkeypatch):
     # Solo las altas son "transacción nueva"; una edición no lo es.
     enviados = []
     monkeypatch.setattr(app_mod.avisos, "notificar_transaccion", enviados.append)
 
-    from tests.test_transacciones import SALIDAS_GUARDAR, estado_guardar
-    cliente = app_mod.app.server.test_client()
-
-    def clave(salidas):
-        objetivo = [f"{i}.{p}" for i, p in salidas]
-        for k in app_mod.app.callback_map:
-            if [x.split("@")[0] for x in k.strip(".").split("...")] == objetivo:
-                return k
-        raise AssertionError(objetivo)
-
-    cliente.post("/_dash-update-component", json={
-        "output": clave(SALIDAS_GUARDAR),
-        "outputs": [{"id": i, "property": p} for i, p in SALIDAS_GUARDAR],
-        "inputs": [{"id": "btn-guardar", "property": "n_clicks", "value": 1}],
-        "state": [{"id": i, "property": p, "value": v}
-                  for i, p, v in estado_guardar(id_edicion="TX-1")],
-        "changedPropIds": ["btn-guardar.n_clicks"],
-    })
+    _guardar(llamar, id_edicion="TX-1")
 
     assert len(db_doble.actualizadas) == 1
     assert enviados == []
 
 
 def test_si_el_aviso_revienta_la_transaccion_igual_se_guarda(
-        app_mod, db_doble, monkeypatch):
+        llamar, db_doble, app_mod, monkeypatch):
     """Lo más importante de todo el módulo: el dato manda, el aviso no."""
     def revienta(datos): raise RuntimeError("Telegram inalcanzable")
     monkeypatch.setattr(app_mod.avisos, "notificar_transaccion", revienta)
 
-    from tests.test_transacciones import SALIDAS_GUARDAR, estado_guardar
-    cliente = app_mod.app.server.test_client()
-
-    def clave(salidas):
-        objetivo = [f"{i}.{p}" for i, p in salidas]
-        for k in app_mod.app.callback_map:
-            if [x.split("@")[0] for x in k.strip(".").split("...")] == objetivo:
-                return k
-        raise AssertionError(objetivo)
-
-    r = cliente.post("/_dash-update-component", json={
-        "output": clave(SALIDAS_GUARDAR),
-        "outputs": [{"id": i, "property": p} for i, p in SALIDAS_GUARDAR],
-        "inputs": [{"id": "btn-guardar", "property": "n_clicks", "value": 1}],
-        "state": [{"id": i, "property": p, "value": v}
-                  for i, p, v in estado_guardar()],
-        "changedPropIds": ["btn-guardar.n_clicks"],
-    })
+    # `llamar` ya exige HTTP 200: si el aviso tumbara el callback, fallaría aquí.
+    _guardar(llamar)
 
     assert len(db_doble.insertadas) == 1, "la transacción debe guardarse igual"
-    assert r.status_code == 200

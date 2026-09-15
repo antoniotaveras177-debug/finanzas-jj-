@@ -5,7 +5,8 @@ import pytest
 import notificaciones as N
 
 _enviar_real = N._enviar
-from conftest import DobleDB, dia_de_ciclo, textos
+from conftest import (DobleDB, abrir_sesion_en, dia_de_ciclo, nuevo_cliente,
+                      textos)
 
 AYER = dia_de_ciclo(5)          # un día cualquiera dentro del ciclo en curso
 OTRO_DIA = dia_de_ciclo(2)
@@ -132,7 +133,7 @@ def test_si_falla_un_correo_se_sigue_con_el_otro(db, correo_configurado, monkeyp
 @pytest.fixture
 def cliente(app_mod, db_doble):
     db_doble.transacciones = MOVIMIENTOS
-    return app_mod.app.server.test_client()
+    return nuevo_cliente(app_mod)
 
 
 def test_el_endpoint_del_cron_queda_deshabilitado_sin_token(cliente, monkeypatch):
@@ -356,6 +357,9 @@ def test_el_latido_es_ligero_y_no_filtra_configuracion(cliente):
 
 
 def test_el_latido_es_mucho_mas_barato_que_la_portada(cliente):
+    # La portada solo existe con sesión: sin ella, "/" es una redirección al
+    # acceso, que ya es diminuta y no valdría para comparar.
+    abrir_sesion_en(cliente)
     latido = len(cliente.get("/salud").get_data())
     portada = len(cliente.get("/").get_data())
     assert latido * 10 < portada, f"latido {latido} B vs portada {portada} B"
