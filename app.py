@@ -87,6 +87,15 @@ seguridad.proteger(server)
 # Momento de arranque, para que /salud diga desde cuándo lleva vivo el proceso.
 _ARRANQUE = datetime.now()
 
+# Preparar las hojas (crear las que falten, añadir las columnas nuevas) tiene
+# que ocurrir AQUÍ, al importar el módulo, y no solo en el bloque __main__ de
+# abajo. En producción manda Gunicorn, que importa `app:server` en vez de
+# ejecutar el fichero: con la llamada solo en __main__, una columna nueva no se
+# creaba nunca en Render y había que editar la hoja a mano.
+# No lanza excepción ni bloquea: si Google Sheets no responde, lo deja dicho en
+# el log y la app arranca igual.
+db.initialize_sheets()
+
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                    ENDPOINTS HTTP (cron externo y correo)                 ║
@@ -2024,8 +2033,7 @@ def _layout_base(title: str = "") -> dict:
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
 if __name__ == "__main__":
-    logger.info("Inicializando hojas de Google Sheets...")
-    db.initialize_sheets()
+    # Las hojas ya se prepararon al importar el módulo, arriba.
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 8050)),

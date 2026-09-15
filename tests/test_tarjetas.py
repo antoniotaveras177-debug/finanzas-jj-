@@ -7,6 +7,8 @@ disponible que dice el banco, la deuda se deduce de restarlos, que es la cifra
 real con sus intereses y sus cargos. Sin tope, se sigue como siempre.
 """
 
+from pathlib import Path
+
 import pytest
 
 import database as D
@@ -152,3 +154,47 @@ def test_una_casilla_vacia_se_lee_como_sin_tope(vacio):
 
     assert b["deuda_tc"] == 1_500
     assert b["tarjetas_deducidas"] == 0
+
+
+def test_es_el_tope_lo_que_enciende_el_calculo_nuevo():
+    """
+    Rellenar solo el disponible no cambia nada, y es un tropiezo fácil: se
+    actualiza el disponible mirando el banco y se deja el tope en blanco.
+    """
+    solo_disponible = balances_de([cuenta("TC Qik", balance=1_500,
+                                          tope=0, libre=68_500)])
+    assert solo_disponible["deuda_tc"] == 1_500, "sin tope, manda el movimiento"
+    assert solo_disponible["tarjetas_deducidas"] == 0
+
+    # Con el tope puesto sí se enciende, aunque el disponible siga a cero.
+    solo_tope = balances_de([cuenta("TC Qik", balance=1_500,
+                                    tope=100_000, libre=0)])
+    assert solo_tope["deuda_tc"] == 100_000, "disponible 0 = tarjeta agotada"
+    assert solo_tope["tarjetas_deducidas"] == 1
+
+
+def test_las_hojas_se_preparan_al_importar_y_no_solo_con_python_app_py():
+    """
+    En producción manda Gunicorn, que IMPORTA `app:server` en vez de ejecutar
+    el fichero, así que un `db.initialize_sheets()` metido solo dentro de
+    `if __name__ == "__main__"` no se ejecuta nunca en Render: las columnas
+    nuevas no se crean y hay que editar la hoja a mano.
+
+    Se mira el árbol de sintaxis, no el texto, para que un cambio de formato no
+    dé un falso positivo.
+    """
+    import ast
+
+    fuente = (Path(__file__).resolve().parent.parent / "app.py").read_text(
+        encoding="utf-8")
+
+    def es_la_llamada(nodo):
+        return (isinstance(nodo, ast.Expr)
+                and isinstance(nodo.value, ast.Call)
+                and isinstance(nodo.value.func, ast.Attribute)
+                and nodo.value.func.attr == "initialize_sheets")
+
+    # Solo el primer nivel del módulo: dentro de un `if` no cuenta.
+    assert any(es_la_llamada(n) for n in ast.parse(fuente).body), (
+        "app.py debe llamar a db.initialize_sheets() al importarse, no solo "
+        "dentro del bloque __main__")
