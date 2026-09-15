@@ -52,9 +52,16 @@ import unicodedata
 from datetime import timedelta
 from urllib.parse import quote
 
-from flask import (jsonify, make_response, redirect, render_template_string,
-                   request, session)
-from flask.sessions import SecureCookieSessionInterface
+try:
+    from flask import (jsonify, make_response, redirect, render_template_string,
+                       request, session)
+    from flask.sessions import SecureCookieSessionInterface
+    HAY_FLASK = True
+except ImportError:
+    # Flask solo hace falta para SERVIR la app. El generador de credenciales
+    # (python seguridad.py) es biblioteca estándar pura a propósito: es el
+    # primer paso para abrir la app y no puede exigir instalar nada antes.
+    HAY_FLASK = False
 
 logger = logging.getLogger(__name__)
 
@@ -416,25 +423,33 @@ def csrf_valido(recibido: str) -> bool:
     return hmac.compare_digest(str(session.get(_CSRF) or ""), str(recibido or ""))
 
 
-class SesionSegunElOrigen(SecureCookieSessionInterface):
+def _sesion_segun_el_origen():
     """
-    Marca la cookie como «solo HTTPS» en cualquier sitio menos en localhost.
+    Interfaz de sesión que marca la cookie como «solo HTTPS» en cualquier sitio
+    menos en localhost.
 
     Flask decide eso con un valor fijo de configuración, y aquí no sirve: si se
     marca siempre, en local (que va por http) el navegador tira la cookie y
     parece que la contraseña no funciona; si no se marca nunca, en producción
     viajaría por http. Decidirlo por petición da lo mejor de los dos, y quien
     quiera imponerlo tiene COOKIE_SEGURA.
+
+    La clase se define aquí dentro, y no arriba, porque hereda de Flask: así el
+    generador de credenciales sigue funcionando sin Flask instalado.
     """
 
-    def get_cookie_secure(self, app) -> bool:
-        forzado = _texto("COOKIE_SEGURA").lower()
-        if forzado:
-            return _booleano("COOKIE_SEGURA", True)
-        try:
-            return not _es_local()
-        except RuntimeError:          # fuera de una petición: lo seguro
-            return True
+    class SesionSegunElOrigen(SecureCookieSessionInterface):
+
+        def get_cookie_secure(self, app) -> bool:
+            forzado = _texto("COOKIE_SEGURA").lower()
+            if forzado:
+                return _booleano("COOKIE_SEGURA", True)
+            try:
+                return not _es_local()
+            except RuntimeError:      # fuera de una petición: lo seguro
+                return True
+
+    return SesionSegunElOrigen()
 
 
 def _secreto_sesion() -> str:
@@ -690,6 +705,10 @@ def proteger(servidor, rutas_libres=()) -> None:
 
     Se llama una vez, justo después de crear la app de Dash.
     """
+    if not HAY_FLASK:               # no puede pasar sirviendo la app, pero si
+        raise RuntimeError(         # pasara, mejor decirlo que arrancar abierto
+            "Falta Flask y sin él no se puede proteger la app. "
+            "Instala las dependencias: pip install -r requirements.txt")
     if getattr(servidor, "_seguridad_puesta", False):
         return
     servidor._seguridad_puesta = True
@@ -704,8 +723,8 @@ def proteger(servidor, rutas_libres=()) -> None:
         PERMANENT_SESSION_LIFETIME=timedelta(hours=HORAS_SESION),
         MAX_CONTENT_LENGTH=MAX_PETICION_MB * 1024 * 1024,
     )
-    # El «solo HTTPS» de la cookie se decide por petición (ver la clase).
-    servidor.session_interface = SesionSegunElOrigen()
+    # El «solo HTTPS» de la cookie se decide por petición (ver la función).
+    servidor.session_interface = _sesion_segun_el_origen()
 
     @servidor.before_request
     def _guardia():

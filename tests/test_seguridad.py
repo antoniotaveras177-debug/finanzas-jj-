@@ -9,7 +9,10 @@ da por hecho el resto de la suite), sino que **lo que debe fallar, falla**.
 
 import json
 import re
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -502,6 +505,41 @@ def test_se_dice_exactamente_que_variable_falta(monkeypatch):
 ])
 def test_el_nombre_se_convierte_en_variable_de_entorno(nombre, esperado):
     assert S.sufijo_entorno(nombre) == esperado
+
+
+def test_el_generador_de_credenciales_funciona_sin_flask(tmp_path):
+    """
+    `python seguridad.py` es el primer paso para poder abrir la app, así que no
+    puede exigir instalar nada antes: tiene que correr con el Python de serie.
+
+    La prueba bloquea Flask de verdad (no lo desinstala: se lo esconde al
+    importador) y comprueba que el generador sigue haciendo su trabajo.
+    """
+    raiz = Path(__file__).resolve().parent.parent
+    guion = tmp_path / "sin_flask.py"
+    guion.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(raiz)!r})\n"
+        "class Bloqueador:\n"
+        "    def find_spec(self, nombre, ruta=None, destino=None):\n"
+        "        if nombre == 'flask' or nombre.startswith('flask.'):\n"
+        "            raise ImportError('flask escondido a propósito')\n"
+        "sys.meta_path.insert(0, Bloqueador())\n"
+        "import seguridad as S\n"
+        "assert not S.HAY_FLASK\n"
+        "clave = S.hash_clave('una contraseña larga')\n"
+        "assert S.clave_correcta('una contraseña larga', clave)\n"
+        "secreto = S.generar_secreto_totp()\n"
+        "assert len(S.codigo_totp_ahora(secreto)) == 6\n"
+        "assert S.uri_otpauth('Jose', secreto).startswith('otpauth://')\n"
+        "print('bien')\n",
+        encoding="utf-8")
+
+    resultado = subprocess.run([sys.executable, str(guion)],
+                               capture_output=True, text=True)
+
+    assert resultado.returncode == 0, resultado.stderr
+    assert "bien" in resultado.stdout
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
