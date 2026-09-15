@@ -193,6 +193,58 @@ h1, h2, h3, h4, h5, h6,
     letter-spacing: -0.02em;
 }
 
+/* ── Cinta compacta en el móvil ──────────────────────────────────────────── */
+/* La clase la pone y la quita assets/navbar.js según el scroll. La cinta va
+   fija arriba, y a tamaño completo se come media pantalla de un teléfono justo
+   cuando estás leyendo la tabla. */
+
+.btn-expandir-navbar {
+    display: none;            /* solo aparece encogida y en móvil */
+    margin-left: auto;
+    border: 0;
+    border-radius: 0.5rem;
+    padding: 0.25rem 0.6rem;
+    background: rgba(255, 255, 255, 0.15);
+    color: #fff;
+    font-size: 0.9rem;
+    line-height: 1;
+}
+
+.btn-expandir-navbar:hover,
+.btn-expandir-navbar:focus-visible {
+    background: rgba(255, 255, 255, 0.28);
+}
+
+@media (max-width: 767.98px) {
+    .navbar {
+        transition: padding 0.18s ease;
+    }
+
+    .navbar.navbar-compacta {
+        padding-top: 0.3rem;
+        padding-bottom: 0.3rem;
+        min-height: 0;
+    }
+
+    /* Encogida queda el icono y el botón de expandir; el resto se va. */
+    .navbar.navbar-compacta .navbar-brand {
+        font-size: 1rem !important;
+    }
+
+    .navbar.navbar-compacta .marca-texto {
+        display: none;
+    }
+
+    .navbar.navbar-compacta .navbar-nav {
+        display: none;
+    }
+
+    .navbar.navbar-compacta .btn-expandir-navbar {
+        display: inline-flex;
+        align-items: center;
+    }
+}
+
 footer .small, footer p {
     font-size: 0.85rem;
 }

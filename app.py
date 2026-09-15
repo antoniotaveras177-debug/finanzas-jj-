@@ -413,8 +413,18 @@ def crear_navbar(usuario: str = "") -> dbc.Navbar:
         dbc.Container([
             dbc.NavbarBrand([
                 html.I(className="fas fa-wallet me-2"),
-                "Finanzas JJ"
+                # En un <span> y no suelto: encogida, la hoja de estilos
+                # esconde el nombre y deja solo el icono.
+                html.Span("Finanzas JJ", className="marca-texto"),
             ], className="fw-bold fs-4"),
+            # Solo se ve en móvil y con la cinta encogida (lo gobierna
+            # assets/navbar.js); devuelve la cinta a su tamaño normal.
+            html.Button(
+                html.I(className="fas fa-chevron-down"),
+                id="btn-expandir-navbar", type="button",
+                className="btn-expandir-navbar",
+                title="Mostrar el menú", **{"aria-label": "Mostrar el menú"},
+            ),
             dbc.Nav([
                 dbc.NavItem(dbc.NavLink(
                     [html.I(className="fas fa-chart-pie me-1"), "Dashboard"],
@@ -497,7 +507,7 @@ def crear_tarjeta_validacion(usuario: str = "") -> dbc.Card:
                                    className="mb-2", n_clicks=0),
                     ]),
                 ], xs=12, md=8),
-            ], align="end"),
+            ], align="end", id="controles-validacion"),
         ]),
     ], className="shadow-sm mb-4", id="validacion")
 
@@ -1084,16 +1094,19 @@ def actualizar_kpis(balances, presup_data, txs_data, rango):
     disponible    = balances.get("disponible", 0)
     deuda_tc      = balances.get("deuda_tc", 0)
     total_ahorro  = balances.get("total_ahorro", 0)
+    tope_tc       = balances.get("tope_tc", 0)
+    credito_libre = balances.get("credito_disponible", 0)
 
     # Gasto y presupuesto sí son magnitudes de flujo: se acotan al período.
     # Ambos salen de los stores ya descargados, así que el filtro no provoca
     # ninguna llamada extra a Google Sheets.
     etiqueta = etiqueta_periodo(rango)
-    gasto_periodo, total_presup = 0.0, 0.0
+    gasto_periodo, ingreso_periodo, total_presup = 0.0, 0.0, 0.0
     try:
         df_tx = df_tx_periodo(txs_data, rango)
         if not df_tx.empty and {"Tipo", "Monto"}.issubset(df_tx.columns):
             gasto_periodo = float(df_tx.loc[df_tx["Tipo"] == "Egreso", "Monto"].sum())
+            ingreso_periodo = float(df_tx.loc[df_tx["Tipo"] == "Ingreso", "Monto"].sum())
 
         df_pres = df_presup_periodo(presup_data, rango)
         if not df_pres.empty and "Presupuesto_Asignado" in df_pres.columns:
@@ -1104,26 +1117,56 @@ def actualizar_kpis(balances, presup_data, txs_data, rango):
 
     pct_presup = round(gasto_periodo / total_presup * 100, 1) if total_presup > 0 else 0
 
+    # Qué parte de lo que entra se ha comprometido en el presupuesto. Por
+    # encima del 100% el plan gasta más de lo que se ingresa, y eso se ve antes
+    # de gastarlo, no al final del ciclo.
+    pct_ingresos = (round(total_presup / ingreso_periodo * 100, 1)
+                    if ingreso_periodo > 0 else 0)
+    margen = ingreso_periodo - total_presup
+
     def fmt(v): return f"RD$ {v:,.2f}"
+
+    if ingreso_periodo <= 0:
+        sub_ingresos = f"{etiqueta} · sin ingresos registrados"
+        color_ingresos = COLORES["gris"]
+    elif margen >= 0:
+        sub_ingresos = (f"Presupuesto {fmt(total_presup)} de {fmt(ingreso_periodo)}"
+                        f" · sobran {fmt(margen)}")
+        color_ingresos = COLORES["verde"] if pct_ingresos <= 90 else COLORES["amarillo"]
+    else:
+        sub_ingresos = (f"Presupuesto {fmt(total_presup)} de {fmt(ingreso_periodo)}"
+                        f" · faltan {fmt(abs(margen))}")
+        color_ingresos = COLORES["rojo"]
+
+    # Cuando la hoja trae el tope de las tarjetas, la deuda no se deduce de los
+    # movimientos sino de restarle el disponible: se dice de dónde sale.
+    if balances.get("tarjetas_deducidas"):
+        sub_deuda = f"Tope {fmt(tope_tc)} − disponible {fmt(credito_libre)}"
+    else:
+        sub_deuda = "Saldo actual en tarjetas de crédito"
 
     cards = [
         dbc.Col(kpi_card(
             "Disponible en Cuentas", fmt(disponible),
             "Saldo actual en cuentas de ahorro", "fa-wallet", "#2ecc71"
-        ), xs=12, sm=6, xl=3),
+        ), xs=12, sm=6, lg=4, xxl=True),
         dbc.Col(kpi_card(
             "Deuda Total TC", fmt(deuda_tc),
-            "Saldo actual en tarjetas de crédito", "fa-credit-card", "#e74c3c"
-        ), xs=12, sm=6, xl=3),
+            sub_deuda, "fa-credit-card", "#e74c3c"
+        ), xs=12, sm=6, lg=4, xxl=True),
         dbc.Col(kpi_card(
             "Total Ahorrado", fmt(total_ahorro),
             "Saldo actual: ahorros + inversión", "fa-piggy-bank", "#3498db"
-        ), xs=12, sm=6, xl=3),
+        ), xs=12, sm=6, lg=4, xxl=True),
         dbc.Col(kpi_card(
             "Presupuesto Consumido", f"{pct_presup}%",
             f"{etiqueta} · Gasto: {fmt(gasto_periodo)}", "fa-chart-line",
             "#f39c12" if pct_presup < 80 else "#e74c3c"
-        ), xs=12, sm=6, xl=3),
+        ), xs=12, sm=6, lg=4, xxl=True),
+        dbc.Col(kpi_card(
+            "Presupuesto vs Ingresos", f"{pct_ingresos}%",
+            sub_ingresos, "fa-scale-balanced", color_ingresos
+        ), xs=12, sm=6, lg=4, xxl=True),
     ]
     return cards
 
@@ -1711,9 +1754,35 @@ def fecha_a_validar() -> str:
     return (date.today() - timedelta(days=1)).isoformat()
 
 
+def _cerrado_por_ambos(validaciones, fecha: str) -> list:
+    """
+    Quién validó como «completo» ese día y a qué hora, en orden.
+
+    Devuelve [] mientras falte alguien: solo con los dos se da el día por
+    cerrado y desaparecen los botones.
+    """
+    hechas = {}
+    for v in (validaciones or []):
+        if str(v.get("Fecha")) != fecha or str(v.get("Estado")) != "completo":
+            continue
+        hechas[str(v.get("Responsable"))] = str(v.get("Timestamp") or "")
+    if not all(r in hechas for r in RESPONSABLES):
+        return []
+    return [(r, hechas[r]) for r in RESPONSABLES]
+
+
+def _hora_de(marca: str) -> str:
+    """'2026-09-14 21:35:02' -> 'a las 21:35'. Vacío si no hay hora que sacar."""
+    try:
+        return " a las " + str(marca).split(" ")[1][:5]
+    except (IndexError, AttributeError):
+        return ""
+
+
 @app.callback(
     Output("fecha-validacion", "children"),
     Output("resumen-validacion", "children"),
+    Output("controles-validacion", "style"),
     Input("store-transacciones", "data"),
     Input("store-validaciones", "data"),
 )
@@ -1730,19 +1799,39 @@ def mostrar_resumen_validacion(txs_data, validaciones):
                for v in (validaciones or [])
                if str(v.get("Fecha")) == fecha}
 
-    insignias = [
-        dbc.Badge(
-            [html.I(className=("fas fa-check me-1" if estados.get(r) == "completo"
-                               else "fas fa-clock me-1")), r],
-            color=("success" if estados.get(r) == "completo"
-                   else "warning" if estados.get(r) else "secondary"),
-            className="me-2",
-        )
-        for r in RESPONSABLES
-    ]
-    pie = html.Div(
-        [html.Small("Ambos deben validar cada día.  ", className="text-muted")] + insignias,
-        className="mt-3")
+    # Con los dos validados el día está cerrado: sobran los botones, y dejarlos
+    # solo invita a validar dos veces lo mismo.
+    cerrado = _cerrado_por_ambos(validaciones, fecha)
+    ocultar = {"display": "none"} if cerrado else {}
+
+    if cerrado:
+        pie = dbc.Alert(
+            [
+                html.Div([html.I(className="fas fa-circle-check me-2"),
+                          html.Strong("Día cerrado: validado por los dos.")],
+                         className="mb-1"),
+                html.Div(
+                    [html.Small(f"{quien} confirmó{_hora_de(cuando)}. ",
+                                className="d-block")
+                     for quien, cuando in cerrado],
+                    className="text-muted"),
+            ],
+            color="success", className="mt-3 mb-0")
+    else:
+        insignias = [
+            dbc.Badge(
+                [html.I(className=("fas fa-check me-1" if estados.get(r) == "completo"
+                                   else "fas fa-clock me-1")), r],
+                color=("success" if estados.get(r) == "completo"
+                       else "warning" if estados.get(r) else "secondary"),
+                className="me-2",
+            )
+            for r in RESPONSABLES
+        ]
+        pie = html.Div(
+            [html.Small("Ambos deben validar cada día.  ", className="text-muted")]
+            + insignias,
+            className="mt-3")
 
     if df.empty:
         return etiqueta, html.Div([
@@ -1751,7 +1840,7 @@ def mostrar_resumen_validacion(txs_data, validaciones):
                        "algo, añádelo antes de validar."],
                       color="warning", className="mb-0"),
             pie,
-        ])
+        ]), ocultar
 
     df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0)
     egresos = float(df.loc[df["Tipo"] == "Egreso", "Monto"].sum())
@@ -1781,7 +1870,7 @@ def mostrar_resumen_validacion(txs_data, validaciones):
             html.Strong(f"Ingresos: RD$ {ingresos:,.2f}", className="text-success"),
         ]),
         pie,
-    ])
+    ]), ocultar
 
 
 @app.callback(
