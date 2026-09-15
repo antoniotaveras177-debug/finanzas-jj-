@@ -4,7 +4,7 @@ conftest.py - Utilidades compartidas por las pruebas.
 Vive en la raíz para que pytest añada el proyecto al sys.path y `import app`
 funcione desde tests/.
 
-Dos reglas que siguen todas las pruebas:
+Tres reglas que siguen todas las pruebas:
 
 1. **Nada toca Google Sheets.** Se inyecta un doble de `db`; si una prueba
    intentara salir a la red, fallaría por falta de credenciales.
@@ -12,8 +12,13 @@ Dos reglas que siguen todas las pruebas:
    ciclo financiero en curso con `dia_de_ciclo()`. Un literal como "2026-09-05"
    cae dentro o fuera del ciclo según el día en que corra la CI, y la prueba
    pasaría hoy y fallaría el día 14.
+3. **La app va cerrada con llave.** Desde que existe `seguridad.py` no se sirve
+   ni un callback sin sesión iniciada, así que aquí se da de alta un juego de
+   credenciales de mentira y el cliente de prueba entra con ellas, igual que
+   haría el navegador.
 """
 
+import os
 import sys
 import logging
 from datetime import timedelta
@@ -25,7 +30,22 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 logging.disable(logging.CRITICAL)   # las pruebas no necesitan el log de la app
 
+# ── Credenciales de mentira, antes de importar nada de la app ────────────────
+# `seguridad` lee el entorno al importarse, así que esto tiene que ir antes.
+# Son de usar y tirar y solo viven en este proceso: no hay nada que filtrar.
+CLAVE_DE_PRUEBA = "contrasena-de-prueba-larga"
+USUARIO_DE_PRUEBA = "Jose"
+
+os.environ.setdefault("USUARIOS_APP", "Jose,Jeanny")
+os.environ.setdefault("SECRETO_SESION", "secreto-de-pruebas-no-vale-en-produccion")
+
 import database as D                                    # noqa: E402
+import seguridad as S                                   # noqa: E402
+
+_HASH_DE_PRUEBA = S.hash_clave(CLAVE_DE_PRUEBA)
+for _nombre in ("JOSE", "JEANNY"):
+    os.environ.setdefault(f"CLAVE_{_nombre}", _HASH_DE_PRUEBA)
+S.USUARIOS = S.cargar_usuarios()
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -162,6 +182,52 @@ def db_doble(app_mod):
     return doble
 
 
+AGENTE_DE_PRUEBA = "navegador-de-pruebas"
+
+
+def nuevo_cliente(app_mod):
+    """Cliente HTTP con un User-Agent fijo (la sesión va atada a él)."""
+    cliente = app_mod.app.server.test_client()
+    cliente.environ_base["HTTP_USER_AGENT"] = AGENTE_DE_PRUEBA
+    return cliente
+
+
+def abrir_sesion_en(cliente, usuario: str = USUARIO_DE_PRUEBA) -> None:
+    """
+    Deja al cliente de prueba con la sesión iniciada, sin pasar por el
+    formulario: escribe en la cookie lo mismo que escribiría `/entrar`.
+
+    El camino completo (contraseña, código, bloqueos) se prueba aparte, en
+    tests/test_seguridad.py. Aquí solo interesa llegar al callback.
+    """
+    from flask import session as sesion_flask
+
+    servidor = cliente.application
+    # `session_transaction` no deja contexto de petición activo y `abrir_sesion`
+    # necesita uno para calcular la huella del navegador; de ahí el rodeo.
+    with servidor.test_request_context(
+            headers={"User-Agent": AGENTE_DE_PRUEBA}):
+        S.abrir_sesion(usuario)
+        copia = dict(sesion_flask)
+
+    with cliente.session_transaction() as sesion:
+        sesion.clear()
+        sesion.update(copia)
+
+
+@pytest.fixture
+def cliente(app_mod):
+    """Cliente HTTP sin sesión: para comprobar qué ve alguien de fuera."""
+    return nuevo_cliente(app_mod)
+
+
+@pytest.fixture
+def cliente_dentro(cliente):
+    """Cliente HTTP con la sesión de Jose ya iniciada."""
+    abrir_sesion_en(cliente)
+    return cliente
+
+
 @pytest.fixture
 def llamar(app_mod):
     """
@@ -177,7 +243,8 @@ def llamar(app_mod):
             ["btn-guardar.n_clicks"],                  # qué disparó
         )
     """
-    cliente = app_mod.app.server.test_client()
+    cliente = nuevo_cliente(app_mod)
+    abrir_sesion_en(cliente)
 
     def _clave(salidas):
         objetivo = [f"{i}.{p}" for i, p in salidas]

@@ -15,11 +15,20 @@ services:
       - PORT=8050
       - DEBUG=False
       - CACHE_TTL_SEGUNDOS=30
+      # Acceso: sin estas variables la app queda cerrada para todos.
+      # Se generan con `python seguridad.py` y se ponen en el .env de al lado.
+      - USUARIOS_APP=${USUARIOS_APP:-Jose,Jeanny}
+      - SECRETO_SESION=${SECRETO_SESION}
+      - CLAVE_JOSE=${CLAVE_JOSE}
+      - CLAVE_JEANNY=${CLAVE_JEANNY}
+      - TOTP_JOSE=${TOTP_JOSE:-}
+      - TOTP_JEANNY=${TOTP_JEANNY:-}
     volumes:
       # Montar credenciales de Google (NO incluir en imagen)
       - ./credentials:/app/credentials:ro
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8050/"]
+      # /salud y no /: "/" redirige al acceso desde que la app exige sesión.
+      test: ["CMD", "curl", "-f", "http://localhost:8050/salud"]
       interval: 30s
       timeout: 10s
       retries: 3

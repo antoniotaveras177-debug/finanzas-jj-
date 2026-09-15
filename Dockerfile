@@ -43,14 +43,20 @@ USER appuser
 EXPOSE 8050
 
 # ── Health check ────────────────────────────────────────────
+# Contra /salud y no contra /: desde que la app exige sesión, "/" responde una
+# redirección al acceso y `curl -f` la tomaría por un fallo.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD curl -f http://localhost:8050/ || exit 1
+    CMD curl -f http://localhost:8050/salud || exit 1
 
 # ── Comando de arranque con Gunicorn ────────────────────────
+# Un solo worker con cuatro hilos, no dos workers: el bloqueo por intentos
+# fallidos y el «un código TOTP vale una vez» viven en memoria del proceso, así
+# que con dos workers un atacante tendría dos cupos en lugar de uno. Para dos
+# personas, cuatro hilos sobran de largo.
 CMD ["gunicorn", \
      "--bind", "0.0.0.0:8050", \
-     "--workers", "2", \
-     "--threads", "2", \
+     "--workers", "1", \
+     "--threads", "4", \
      "--timeout", "120", \
      "--worker-class", "gthread", \
      "--log-level", "info", \

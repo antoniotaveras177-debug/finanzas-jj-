@@ -22,6 +22,7 @@ from database import (db, DIA_INICIO_CICLO, inicio_ciclo, fin_ciclo,
 import facturas
 import notificaciones
 import avisos
+import seguridad
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -77,6 +78,11 @@ app = dash.Dash(
 )
 
 server = app.server  # Flask server para despliegue
+
+# Bajo llave: a partir de aquí ninguna ruta se sirve sin sesión iniciada, salvo
+# las de seguridad.RUTAS_LIBRES, que llevan su propia defensa. Va justo después
+# de crear el servidor para que ningún endpoint quede fuera de la guardia.
+seguridad.proteger(server)
 
 # Momento de arranque, para que /salud diga desde cuándo lleva vivo el proceso.
 _ARRANQUE = datetime.now()
@@ -391,7 +397,18 @@ def semaforo_badge(semaforo: str) -> html.Span:
 # ║                            LAYOUT PRINCIPAL                               ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
-def crear_navbar() -> dbc.Navbar:
+def usuario_actual() -> str:
+    """
+    Quién tiene la sesión abierta, o "" si se pide el layout fuera de una
+    petición (al importar el módulo en las pruebas, por ejemplo).
+    """
+    try:
+        return seguridad.usuario_en_sesion() or ""
+    except RuntimeError:          # fuera del contexto de petición de Flask
+        return ""
+
+
+def crear_navbar(usuario: str = "") -> dbc.Navbar:
     return dbc.Navbar(
         dbc.Container([
             dbc.NavbarBrand([
@@ -423,6 +440,18 @@ def crear_navbar() -> dbc.Navbar:
                     ),
                     className="d-flex align-items-center"
                 ),
+                # Quién está dentro y por dónde se sale. Un enlace normal, no un
+                # callback: cerrar sesión lo resuelve Flask borrando la cookie.
+                dbc.NavItem(
+                    dbc.NavLink(
+                        [html.I(className="fas fa-user-shield me-1"),
+                         html.Span(usuario or "Sesión", className="me-2"),
+                         html.I(className="fas fa-sign-out-alt me-1"),
+                         "Salir"],
+                        href="/salir", external_link=True, className="fw-bold",
+                    ),
+                    className="d-flex align-items-center",
+                ),
             ], className="ms-auto", navbar=True),
         ], fluid=True),
         color="primary",
@@ -432,7 +461,7 @@ def crear_navbar() -> dbc.Navbar:
     )
 
 
-def crear_tarjeta_validacion() -> dbc.Card:
+def crear_tarjeta_validacion(usuario: str = "") -> dbc.Card:
     """Permite validar los gastos de ayer sin salir de la app."""
     return dbc.Card([
         dbc.CardHeader([
@@ -450,7 +479,9 @@ def crear_tarjeta_validacion() -> dbc.Card:
                     dbc.Select(
                         id="inp-validador",
                         options=[{"label": r, "value": r} for r in RESPONSABLES],
-                        value=RESPONSABLES[0],
+                        # Quien ha iniciado sesión valida en su nombre: así una
+                        # validación no se le atribuye al otro por despiste.
+                        value=usuario if usuario in RESPONSABLES else RESPONSABLES[0],
                     ),
                 ], xs=12, md=4),
                 dbc.Col([
@@ -479,7 +510,7 @@ def crear_seccion_kpis() -> html.Div:
     ])
 
 
-def crear_formulario() -> dbc.Card:
+def crear_formulario(usuario: str = "") -> dbc.Card:
     """Formulario de registro de transacciones — optimizado para móvil."""
     return dbc.Card([
         dbc.CardHeader([
@@ -522,7 +553,8 @@ def crear_formulario() -> dbc.Card:
                     dbc.Select(
                         id="inp-responsable",
                         options=[{"label": r, "value": r} for r in RESPONSABLES],
-                        value=RESPONSABLES[0],
+                        # Por defecto, quien está dentro (se puede cambiar).
+                        value=usuario if usuario in RESPONSABLES else RESPONSABLES[0],
                         className="mb-3",
                     ),
                 ], xs=12, sm=6),
@@ -882,105 +914,115 @@ def generar_filas_presupuesto(df_presupuesto: pd.DataFrame) -> list:
 
 # ── Layout completo ───────────────────────────────────────────────────────────
 
-app.layout = dbc.Container([
-    dcc.Interval(id="intervalo-refresh", interval=5 * 60 * 1000, n_intervals=0),
-    dcc.Store(id="store-transacciones"),
-    dcc.Store(id="store-balances"),
-    dcc.Store(id="store-cuentas"),
-    dcc.Store(id="store-rango-fechas"),
-    dcc.Store(id="store-presupuesto-crudo"),
-    dcc.Store(id="store-categoria-edicion"),
-    dcc.Store(id="store-validaciones"),
-    crear_navbar(),
+def servir_layout() -> dbc.Container:
+    """
+    Construye la página. Es una función, y no un valor fijo, porque necesita
+    saber quién ha iniciado sesión: Dash la llama en cada carga, ya dentro de
+    la petición, y así la navbar y los desplegables salen con su nombre.
+    """
+    usuario = usuario_actual()
+    return dbc.Container([
+        dcc.Interval(id="intervalo-refresh", interval=5 * 60 * 1000, n_intervals=0),
+        dcc.Store(id="store-transacciones"),
+        dcc.Store(id="store-balances"),
+        dcc.Store(id="store-cuentas"),
+        dcc.Store(id="store-rango-fechas"),
+        dcc.Store(id="store-presupuesto-crudo"),
+        dcc.Store(id="store-categoria-edicion"),
+        dcc.Store(id="store-validaciones"),
+        crear_navbar(usuario),
 
-    crear_filtro_tiempo(), # NUEVO
+        crear_filtro_tiempo(), # NUEVO
 
-    # Validación diaria (gastos del día anterior)
-    crear_tarjeta_validacion(),
+        # Validación diaria (gastos del día anterior)
+        crear_tarjeta_validacion(usuario),
 
-    # Sección KPIs
-    crear_seccion_kpis(),
+        # Sección KPIs
+        crear_seccion_kpis(),
 
-    # Gráficos
-    crear_seccion_graficos(),
+        # Gráficos
+        crear_seccion_graficos(),
 
-    # NUEVO: Formulario para modificar el presupuesto y los topes
-    dbc.Row([
-        dbc.Col(crear_formulario_presupuesto(), xs=12)
-    ]),
+        # NUEVO: Formulario para modificar el presupuesto y los topes
+        dbc.Row([
+            dbc.Col(crear_formulario_presupuesto(), xs=12)
+        ]),
    
    
 
-    # Formulario de registro
-    dbc.Row([
-        dbc.Col(crear_formulario(), xs=12, lg=7),
-        dbc.Col([
-            dbc.Card([
-                dbc.CardHeader([
-                    html.I(className="fas fa-lightbulb me-2 text-warning"),
-                    html.Strong("Guía de Registro"),
-                ]),
-                dbc.CardBody([
-                    html.P("💳 Tarjetas de Crédito:", className="fw-bold mb-1"),
-                    html.Ul([
-                        html.Li("Gastos TC → Tipo: Egreso, Cuenta: Nombre TC"),
-                        html.Li("Pago TC → Tipo: Transferencia, Cuenta: Banco origen"),
-                    ], className="small"),
-                    html.Hr(),
-                    html.P("🏦 Ahorros e Inversiones:", className="fw-bold mb-1"),
-                    html.Ul([
-                        html.Li("Depósito ahorro → Tipo: Transferencia"),
-                        html.Li("Retiro → Tipo: Egreso desde cuenta de ahorro"),
-                    ], className="small"),
-                    html.Hr(),
-                    html.P("↔️ Transferencias:", className="fw-bold mb-1"),
-                    html.P(
-                        "Escribe en Subcategoría el nombre EXACTO de la cuenta que "
-                        "recibe el dinero. Así el saldo destino se actualiza "
-                        "(un pago a la TC baja la deuda).",
-                        className="small text-muted",
-                    ),
-                    html.Hr(),
-                    html.P("📅 Tip:", className="fw-bold mb-1"),
-                    html.P(
-                        "El ID de transacción se genera automáticamente con la fecha y hora actual.",
-                        className="small text-muted"
-                    ),
-                ]),
-            ], className="shadow-sm"),
-        ], xs=12, lg=5),
-    ], className="mb-4"),
+        # Formulario de registro
+        dbc.Row([
+            dbc.Col(crear_formulario(usuario), xs=12, lg=7),
+            dbc.Col([
+                dbc.Card([
+                    dbc.CardHeader([
+                        html.I(className="fas fa-lightbulb me-2 text-warning"),
+                        html.Strong("Guía de Registro"),
+                    ]),
+                    dbc.CardBody([
+                        html.P("💳 Tarjetas de Crédito:", className="fw-bold mb-1"),
+                        html.Ul([
+                            html.Li("Gastos TC → Tipo: Egreso, Cuenta: Nombre TC"),
+                            html.Li("Pago TC → Tipo: Transferencia, Cuenta: Banco origen"),
+                        ], className="small"),
+                        html.Hr(),
+                        html.P("🏦 Ahorros e Inversiones:", className="fw-bold mb-1"),
+                        html.Ul([
+                            html.Li("Depósito ahorro → Tipo: Transferencia"),
+                            html.Li("Retiro → Tipo: Egreso desde cuenta de ahorro"),
+                        ], className="small"),
+                        html.Hr(),
+                        html.P("↔️ Transferencias:", className="fw-bold mb-1"),
+                        html.P(
+                            "Escribe en Subcategoría el nombre EXACTO de la cuenta que "
+                            "recibe el dinero. Así el saldo destino se actualiza "
+                            "(un pago a la TC baja la deuda).",
+                            className="small text-muted",
+                        ),
+                        html.Hr(),
+                        html.P("📅 Tip:", className="fw-bold mb-1"),
+                        html.P(
+                            "El ID de transacción se genera automáticamente con la fecha y hora actual.",
+                            className="small text-muted"
+                        ),
+                    ]),
+                ], className="shadow-sm"),
+            ], xs=12, lg=5),
+        ], className="mb-4"),
     
 
 
 
-    # Tabla historial
-    crear_tabla_historial(),
+        # Tabla historial
+        crear_tabla_historial(),
 
-    # Modal de confirmación de eliminación
-    dbc.Modal([
-        dbc.ModalHeader("⚠️ Confirmar Eliminación"),
-        dbc.ModalBody("¿Estás seguro de que deseas eliminar esta transacción? Esta acción no se puede deshacer."),
-        dbc.ModalFooter([
-            dbc.Button("Cancelar", id="btn-cancelar-eliminar", color="secondary", n_clicks=0),
-            dbc.Button("Sí, Eliminar", id="btn-confirmar-eliminar", color="danger", n_clicks=0),
+        # Modal de confirmación de eliminación
+        dbc.Modal([
+            dbc.ModalHeader("⚠️ Confirmar Eliminación"),
+            dbc.ModalBody("¿Estás seguro de que deseas eliminar esta transacción? Esta acción no se puede deshacer."),
+            dbc.ModalFooter([
+                dbc.Button("Cancelar", id="btn-cancelar-eliminar", color="secondary", n_clicks=0),
+                dbc.Button("Sí, Eliminar", id="btn-confirmar-eliminar", color="danger", n_clicks=0),
+            ]),
+        ], id="modal-eliminar", is_open=False),
+
+        dcc.Store(id="store-id-a-eliminar"),
+
+        html.Footer([
+            html.Hr(),
+            html.P(
+                [
+                    html.I(className="fas fa-heart text-danger me-1"),
+                    f" Finanzas JJ — Jose & Jeanny © {datetime.now().year}"
+                ],
+                className="text-center text-muted small",
+            ),
         ]),
-    ], id="modal-eliminar", is_open=False),
 
-    dcc.Store(id="store-id-a-eliminar"),
+    ], fluid=True, className="px-3 px-md-4")
 
-    html.Footer([
-        html.Hr(),
-        html.P(
-            [
-                html.I(className="fas fa-heart text-danger me-1"),
-                f" Finanzas JJ — Jose & Jeanny © {datetime.now().year}"
-            ],
-            className="text-center text-muted small",
-        ),
-    ]),
 
-], fluid=True, className="px-3 px-md-4")
+app.layout = servir_layout
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗

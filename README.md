@@ -12,8 +12,10 @@ finanzas_pareja/
 │
 ├── app.py                    # Aplicación Dash principal (layout + callbacks)
 ├── database.py               # Módulo CRUD con Google Sheets (gspread + Pandas)
+├── seguridad.py              # Control de acceso (login, 2FA, sesiones)
 ├── facturas.py               # Lectura de facturas (Claude · Gemini de respaldo)
 ├── notificaciones.py         # Alerta diaria por correo
+├── avisos.py                 # Avisos inmediatos por Telegram
 ├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
 │
 ├── tests/                    # Pruebas automáticas (pytest)
@@ -25,7 +27,8 @@ finanzas_pareja/
 ├── .gitignore                # Archivos excluidos de Git
 │
 ├── assets/
-│   └── styles.css            # Estilos personalizados (Nunito, KPIs, responsive)
+│   ├── styles.css            # Estilos personalizados (Nunito, KPIs, responsive)
+│   └── sesion.js             # Lleva al acceso si la sesión caduca con la página abierta
 │
 └── credentials/              # ← NUNCA subir a Git
     └── service_account.json  # Credenciales de Google Cloud Service Account
@@ -71,11 +74,17 @@ finanzas_pareja/
 ```bash
 cp .env.example .env
 # Editar .env con tu SPREADSHEET_ID real
+
+python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 ```
 
 | Variable | Uso |
 |----------|-----|
 | `SPREADSHEET_ID` | **Obligatoria.** ID del documento de Google Sheets |
+| `CLAVE_JOSE` / `CLAVE_JEANNY` | **Obligatorias.** Hash de cada contraseña. Sin ellas la app no se abre para nadie. Se generan con `python seguridad.py` |
+| `SECRETO_SESION` | Firma la cookie de sesión. Sin él, cada reinicio obliga a volver a entrar |
+| `TOTP_JOSE` / `TOTP_JEANNY` | Segundo factor (código del móvil). Opcional pero muy recomendable |
+| `USUARIOS_APP` | Quién puede entrar (por defecto `Jose,Jeanny`) |
 | `GOOGLE_CREDENTIALS_PATH` | Ruta del JSON local (por defecto `credentials/service_account.json`) |
 | `GOOGLE_CREDENTIALS_JSON` | Contenido completo del JSON, para producción (Render). Tiene prioridad sobre el archivo |
 | `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
@@ -108,7 +117,8 @@ pensado para que un cron externo lo llame cada pocos minutos:
 https://TU-APP.onrender.com/salud
 ```
 
-No lleva token: no expone nada sensible, solo si el servicio está vivo.
+No lleva token ni exige sesión: no expone nada sensible, solo si el servicio
+está vivo y desde cuándo.
 
 > ⚠️ **Esto no es gratis del todo.** El plan gratuito incluye un número
 > limitado de horas de instancia al mes (unas 750). Dormida no consume; si la
@@ -331,14 +341,21 @@ pip install -r requirements.txt
 cp .env.example .env
 # Editar SPREADSHEET_ID en .env
 
-# 5. Agregar credenciales
+# 5. Agregar credenciales de Google
 # Pegar service_account.json en credentials/
 
-# 6. Ejecutar
+# 6. Crear el acceso a la app (obligatorio)
+python seguridad.py
+# Pegar las líneas que imprime en .env
+
+# 7. Ejecutar
 python app.py
 ```
 
-Abrir en el navegador: **http://localhost:8050**
+Abrir en el navegador: **http://localhost:8050** y entrar con la contraseña
+recién creada. En `localhost` no se fuerza HTTPS y la cookie no se marca como
+«solo HTTPS», así que el desarrollo funciona igual que siempre; en cuanto la
+app se sirve desde un dominio real, ambas cosas se activan solas.
 
 ---
 
@@ -387,6 +404,7 @@ docker-compose down
 
 | Módulo | Descripción |
 |--------|-------------|
+| Acceso | Pantalla de entrada con contraseña y, opcionalmente, código del móvil. Todo lo demás queda detrás |
 | Filtro de Período | Mes / trimestre / año / histórico. Afecta a gráficos, semáforo y gasto del período |
 | KPI Cards | Balance disponible, deuda TC, total ahorrado, % presupuesto |
 | Formulario | Registro rápido de transacciones (optimizado móvil) |
@@ -410,11 +428,118 @@ de flujo y se recortan al período elegido.
 
 ## 🔒 Seguridad
 
-- ✅ Credenciales fuera del código (archivo JSON externo)
+### Quién puede entrar
+
+La app está cerrada con llave: **solo Jose y Jeanny**, cada uno con su
+contraseña. Sin sesión iniciada no se sirve nada, ni la página ni los
+endpoints internos que devuelven los datos.
+
+> ⚠️ **Al desplegar esta versión por primera vez hay que configurar el acceso.**
+> Si no, la app responde «Falta configurar el acceso» y no deja entrar a nadie.
+> Es a propósito: un despliegue a medio configurar se queda cerrado, nunca
+> abierto.
+
+#### Paso 1 — Generar las credenciales
+
+```bash
+python seguridad.py
+```
+
+El asistente pide las contraseñas (no se ven al teclearlas), las convierte en
+hash y escribe las variables listas para copiar:
+
+```
+SECRETO_SESION=kQ8v...
+CLAVE_JOSE=scrypt$16384$8$1$a3f...
+CLAVE_JEANNY=scrypt$16384$8$1$77c...
+TOTP_JOSE=JBSWY3DPEHPK3PXP
+TOTP_JEANNY=KRSXG5CTMVRXEZLU
+```
+
+No guarda nada en disco: lo que no se copie, se pierde.
+
+#### Paso 2 — Pegarlas en el alojamiento
+
+En Render: **Dashboard → el servicio → Environment → Add Environment
+Variable**, una por línea. En local, en el archivo `.env`.
+
+Después, **reiniciar el servicio** para que las lea.
+
+#### Paso 3 — Dar de alta el segundo factor en el móvil
+
+Si aceptaste el segundo factor, el asistente muestra una clave de 32 letras.
+En Google Authenticator (o Authy, o 1Password):
+
+> **Añadir cuenta → Introducir clave de configuración**
+> Cuenta: `Finanzas JJ:Jose` · Clave: la que muestre · Tipo: *basada en tiempo*
+
+El asistente imprime el código que la app debería estar mostrando en ese
+momento: si coincide, está bien dado de alta. Guarda la clave en un gestor de
+contraseñas, porque con el móvil perdido y sin ella hay que generar otra.
+
+### Qué protege cada cosa
+
+| Defensa | Qué ataque para |
+|---------|-----------------|
+| **Contraseña en hash scrypt** | Quien vea las variables de entorno de Render no puede entrar con ellas. scrypt gasta memoria a propósito: probar contraseñas con una tarjeta gráfica deja de ser práctico |
+| **Segundo factor (TOTP)** | Una contraseña filtrada o adivinada ya no basta: hace falta el móvil |
+| **Guardia en todas las rutas** | `/_dash-update-component` es quien devuelve las transacciones y los saldos. Con el login solo en la portada, seguiría contestando a cualquiera que la llamara a mano |
+| **Bloqueo progresivo** | Tras 5 fallos la cuenta y la IP se bloquean un rato que se duplica con cada tanda. Probar contraseñas a lo bruto deja de avanzar |
+| **Aviso por Telegram** | Cada entrada y cada tanda de fallos llega al grupo: si alguien lo intenta, se enteran los dos |
+| **Sesión con caducidad** | Se cierra a las 2 h de inactividad y a las 12 h en todo caso. Un móvil olvidado encima de una mesa no es una llave eterna |
+| **Cookie atada al navegador** | Una cookie copiada a otro aparato no sirve |
+| **Cookie `HttpOnly` + `SameSite=Lax`** | Ni la lee el JavaScript de la página ni viaja en peticiones que dispare otra web |
+| **Token CSRF en el formulario** | Nadie puede hacer que inicies sesión desde otra página |
+| **HTTPS forzado + HSTS** | La contraseña no viaja nunca en claro; el navegador deja de intentar `http://` |
+| **Cabeceras y CSP** | Sin iframes, sin scripts de dominios ajenos, sin caché de los datos en el navegador |
+| **Comprobación de tiempo constante** | Ni el mensaje ni lo que tarda el login delatan si un usuario existe |
+
+Y lo de siempre:
+
+- ✅ Credenciales de Google fuera del código (archivo JSON externo)
 - ✅ `.gitignore` protege el JSON de credenciales y `.env`
 - ✅ Docker corre como usuario no-root
 - ✅ Manejo de excepciones en todas las operaciones de BD
 - ✅ Reconexión automática a Google Sheets si la sesión expira
+
+### Las tres rutas que siguen abiertas
+
+No pueden exigir cookie, así que cada una se defiende por su cuenta:
+
+| Ruta | Para qué | Cómo se protege |
+|------|----------|-----------------|
+| `/salud` | El latido que mantiene despierto el servicio | No dice nada que no sepa ya quien conozca la URL |
+| `/validar` | El botón «Sí, está completo» del correo | Firma HMAC en el enlace (`SECRETO_VALIDACION`) |
+| `/tareas/alerta-diaria` | El cron que manda el correo cada mañana | `TOKEN_TAREAS`; sin token configurado queda deshabilitada |
+
+Hay una prueba que recorre el mapa de rutas de Flask y falla si aparece una
+ruta nueva sin protección, para que esta lista no se quede desactualizada.
+
+### Un detalle del despliegue
+
+El bloqueo por intentos fallidos y el «un código vale una sola vez» se guardan
+en la memoria del proceso. Con **varios workers**, cada uno lleva su propia
+cuenta, así que 5 intentos se convierten en 5 × número de workers. Por eso el
+`Dockerfile` arranca Gunicorn con **un worker y cuatro hilos**: para dos
+personas sobra, y así los límites son exactos. Si cambias esa configuración (o
+si en Render pusiste tu propio *start command*), tenlo en cuenta.
+
+### Si os quedáis fuera
+
+- **Contraseña olvidada:** vuelve a ejecutar `python seguridad.py`, genera una
+  nueva y reemplaza la variable `CLAVE_*` en Render.
+- **Móvil perdido con el segundo factor:** borra la variable `TOTP_*` de esa
+  persona y reinicia; volverá a entrar solo con contraseña. Luego genera un
+  secreto nuevo.
+- **«Demasiados intentos fallidos»:** se pasa solo (como mucho 15 minutos), o
+  antes reiniciando el servicio.
+
+### Ajustes opcionales
+
+Todos tienen un valor por defecto razonable; se cambian por variable de entorno
+(están documentados en `.env.example`): `MINUTOS_INACTIVIDAD`, `HORAS_SESION`,
+`INTENTOS_LIBRES`, `BLOQUEO_BASE_SEGUNDOS`, `FORZAR_HTTPS`, `COOKIE_SEGURA`,
+`MAX_PETICION_MB`.
 
 ---
 
@@ -425,15 +550,20 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**114 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**220 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
+
+Entre ellas, 75 son de control de acceso (`tests/test_seguridad.py`) y están
+escritas desde fuera, como lo intentaría alguien que conoce la URL: sin cookie,
+con la cookie de otro, con la contraseña equivocada, con un código caducado. No
+comprueban que el login funcione, sino que **lo que debe fallar, falla**.
 
 Se ejecutan solas en cada push y cada pull request
 (`.github/workflows/pruebas.yml`), en dos trabajos:
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 114 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 220 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
