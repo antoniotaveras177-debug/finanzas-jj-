@@ -973,6 +973,13 @@ def _deuda_tarjetas(balances: dict) -> tuple:
     no se ajusta nada, porque no se sabría qué movimientos ya estaban
     incluidos y se contarían dos veces.
 
+    Además de sumar el total, **escribe en cada tarjeta deducida su propia
+    deuda** (`datos["deuda"]`). Es lo que deja que la tabla de "Deudas y
+    Pasivos" enseñe exactamente las cifras que suma el KPI: mientras la tabla
+    sacaba su número por su cuenta, sumando movimientos, las dos vistas de la
+    misma página se contradecían. La tarjeta sin tope no lleva esa clave, y
+    quien la muestre sabe así que ahí solo hay saldo de movimientos.
+
     Devuelve un dict con deuda, tope, disponible y cuántas tarjetas usaron cada
     forma.
     """
@@ -1003,6 +1010,10 @@ def _deuda_tarjetas(balances: dict) -> tuple:
         if movido:
             usada = max(0.0, min(limite, usada + movido))
             ajustadas += 1
+
+        # La cifra de esta tarjeta, para que quien la enseñe suelta no tenga
+        # que volver a deducirla (y se desvíe del total).
+        datos["deuda"] = usada
 
         deducida += usada
         tope += limite

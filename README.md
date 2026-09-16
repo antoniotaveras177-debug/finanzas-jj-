@@ -442,6 +442,19 @@ esté vacío la tarjeta sigue calculándose sumando los movimientos, como siempr
 Se puede configurar una tarjeta y dejar otra sin configurar: cada una va por su
 cuenta.
 
+#### Una sola cifra por tarjeta en toda la página
+
+La tabla **Deudas y Pasivos** enseña, tarjeta por tarjeta, exactamente los
+números que suma el KPI «Deuda Total TC»: si la tarjeta tiene el tope puesto,
+su parte deducida; si no, el saldo de los movimientos. Sus filas siempre
+cuadran con el total de arriba.
+
+Antes cada vista sacaba su propia cifra —el KPI deducía del tope y la tabla
+sumaba movimientos— y con el `Balance_Inicial` en blanco la tabla llegaba a
+enseñar como deuda **solo el último pago**, y cero para una tarjeta sin
+movimientos apuntados. La columna se llama `Deuda`, no `Balance`, porque en un
+pasivo el verde es no deber nada.
+
 ### Presupuesto frente a los ingresos
 
 La tarjeta **Presupuesto vs Ingresos** dice qué parte de lo que entra en el
@@ -620,7 +633,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**266 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**273 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -633,7 +646,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 266 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 273 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
