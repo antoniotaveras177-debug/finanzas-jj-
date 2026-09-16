@@ -1241,30 +1241,52 @@ def actualizar_cuentas(cuentas_data):
     return [{"label": c["Nombre_Cuenta"], "value": c["Nombre_Cuenta"]} for c in cuentas_data]
 
 
+TIPO_TARJETA = "Tarjeta de Crédito"
+CATEGORIA_PAGO_TC = "Pago TC"
+
+
+def _opciones_de(cuentas: list) -> list:
+    return [{"label": c["Nombre_Cuenta"], "value": c["Nombre_Cuenta"]}
+            for c in cuentas]
+
+
 @app.callback(
     Output("campo-subcategoria", "style"),
     Output("campo-destino", "style"),
     Output("inp-destino", "options"),
+    Output("inp-destino", "placeholder"),
     Input("inp-tipo", "value"),
+    Input("inp-categoria", "value"),
     Input("inp-cuenta", "value"),
     Input("store-cuentas", "data"),
 )
-def alternar_campo_destino(tipo, origen, cuentas_data):
+def alternar_campo_destino(tipo, categoria, origen, cuentas_data):
     """
     En las transferencias, el destino se elige de una lista; en lo demás, la
     subcategoría sigue siendo texto libre.
 
     De la lista se quita la cuenta de origen: transferirse dinero a uno mismo
-    no es una transferencia, y ofrecerlo solo invita a equivocarse.
+    no es una transferencia, y ofrecerlo solo invita a equivocarse. Y si la
+    categoría es «Pago TC», se quedan solo las tarjetas: un pago de tarjeta no
+    puede acabar en la cuenta de ahorro.
     """
     oculto, visible = {"display": "none"}, {}
+    generico = "¿A qué cuenta entra el dinero?"
 
     if tipo != "Transferencia":
-        return visible, oculto, []
+        return visible, oculto, [], generico
 
-    cuentas = [c.get("Nombre_Cuenta", "") for c in (cuentas_data or [])]
-    opciones = [{"label": n, "value": n} for n in cuentas if n and n != origen]
-    return oculto, visible, opciones
+    cuentas = [c for c in (cuentas_data or [])
+               if c.get("Nombre_Cuenta") and c.get("Nombre_Cuenta") != origen]
+
+    if categoria == CATEGORIA_PAGO_TC:
+        tarjetas = [c for c in cuentas if c.get("Tipo_Cuenta") == TIPO_TARJETA]
+        # Si no hay ninguna (hoja a medio configurar), se ofrecen todas: mejor
+        # eso que un desplegable vacío con el que no se puede guardar nada.
+        if tarjetas:
+            return oculto, visible, _opciones_de(tarjetas), "¿Qué tarjeta estás pagando?"
+
+    return oculto, visible, _opciones_de(cuentas), generico
 # ── Callback Filtro de Tiempo en Memoria ──────────────────────────────────────
 
 @app.callback(
@@ -1320,11 +1342,12 @@ def mostrar_rango_activo(rango):
     State("inp-monto", "value"),
     State("store-id-edicion", "data"),
     State("intervalo-refresh", "n_intervals"),
+    State("store-cuentas", "data"),
     prevent_initial_call=True,
 )
 def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
                         subcategoria, destino, cuenta, detalle, monto,
-                        id_edicion, n_intervals):
+                        id_edicion, n_intervals, cuentas_data):
     sin_cambios = (no_update,) * 10
 
     if not n_clicks:
@@ -1356,6 +1379,20 @@ def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
     if es_transferencia and not subcategoria:
         errores.append("Cuenta destino requerida: sin ella el pago sale de la "
                        "cuenta de origen pero no entra en ninguna parte.")
+
+    # El desplegable ya filtra, pero no basta: si se elige el destino y después
+    # se cambia la categoría, el valor elegido se queda puesto aunque ya no
+    # esté en la lista. Se comprueba aquí, que es donde no hay escapatoria.
+    tipos_de_cuenta = {c.get("Nombre_Cuenta"): c.get("Tipo_Cuenta")
+                       for c in (cuentas_data or [])}
+    if es_transferencia and subcategoria and tipos_de_cuenta:
+        tipo_destino = tipos_de_cuenta.get(subcategoria)
+        if tipo_destino is None:
+            errores.append(f"«{subcategoria}» no es ninguna de tus cuentas, así "
+                           "que el saldo destino no se actualizaría.")
+        elif categoria == CATEGORIA_PAGO_TC and tipo_destino != TIPO_TARJETA:
+            errores.append(f"«{subcategoria}» no es una tarjeta de crédito: un "
+                           "pago de tarjeta tiene que ir a una tarjeta.")
 
     def error(msg):
         return (msg, "danger", True) + (no_update,) * 7

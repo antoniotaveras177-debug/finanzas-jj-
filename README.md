@@ -393,8 +393,18 @@ docker-compose down
 > convierte en un desplegable **«Cuenta destino»** con tus cuentas (menos la de
 > origen). Se elige, no se teclea: el nombre tiene que coincidir letra por letra
 > o el saldo destino no se actualiza, y un pago a la tarjeta no bajaría la
-> deuda. Si se intenta guardar una transferencia sin destino, **la app lo dice
-> y no la guarda** en vez de dejarla a medias en silencio.
+> deuda.
+>
+> Con la categoría **«Pago TC»**, la lista se queda **solo con las tarjetas**:
+> un pago de tarjeta no puede acabar en la cuenta de ahorro. (Si no tienes
+> ninguna tarjeta registrada, se ofrecen todas las cuentas: mejor eso que un
+> desplegable vacío.)
+>
+> Al guardar se vuelve a comprobar, y no por gusto: si eliges el destino y
+> **después** cambias la categoría, el navegador se queda con el valor viejo
+> aunque ya no esté en la lista. Una transferencia sin destino, con un destino
+> que no es una de tus cuentas, o un «Pago TC» que no va a una tarjeta, **la
+> app lo dice y no la guarda** en vez de dejarla a medias en silencio.
 >
 > Si prefieres una columna dedicada, añade `Cuenta_Destino` a la hoja
 > `Transacciones`: tiene prioridad sobre `Subcategoría`.
@@ -610,7 +620,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**258 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**266 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -623,7 +633,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 258 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 266 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
