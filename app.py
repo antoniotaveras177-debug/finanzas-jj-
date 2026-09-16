@@ -609,13 +609,29 @@ def crear_formulario(usuario: str = "") -> dbc.Card:
                         className="mb-3",
                     ),
                 ], xs=12, sm=6),
+                # Dos campos que se turnan según el Tipo (los alterna
+                # `alternar_campo_destino`). En una transferencia el destino no
+                # puede ser texto libre: tiene que coincidir letra por letra con
+                # una cuenta registrada o el saldo destino no se actualiza, y
+                # escribirlo a mano es pedir una errata.
                 dbc.Col([
-                    dbc.Label("🔖 Subcategoría (opcional)", html_for="inp-subcategoria"),
-                    dbc.Input(
-                        id="inp-subcategoria", type="text",
-                        placeholder="Ej: Supermercado, Gasolina...",
-                        className="mb-3",
-                    ),
+                    html.Div([
+                        dbc.Label("🔖 Subcategoría (opcional)",
+                                  html_for="inp-subcategoria"),
+                        dbc.Input(
+                            id="inp-subcategoria", type="text",
+                            placeholder="Ej: Supermercado, Gasolina...",
+                            className="mb-3",
+                        ),
+                    ], id="campo-subcategoria"),
+                    html.Div([
+                        dbc.Label("🏦 Cuenta destino", html_for="inp-destino"),
+                        dbc.Select(
+                            id="inp-destino", options=[],
+                            placeholder="¿A qué cuenta entra el dinero?",
+                            className="mb-3",
+                        ),
+                    ], id="campo-destino", style={"display": "none"}),
                 ], xs=12, sm=6),
 
                 # Fila 4: Monto y Detalle
@@ -993,9 +1009,9 @@ def servir_layout() -> dbc.Container:
                         html.Hr(),
                         html.P("↔️ Transferencias:", className="fw-bold mb-1"),
                         html.P(
-                            "Escribe en Subcategoría el nombre EXACTO de la cuenta que "
-                            "recibe el dinero. Así el saldo destino se actualiza "
-                            "(un pago a la TC baja la deuda).",
+                            "Al elegir Tipo: Transferencia aparece «Cuenta destino» "
+                            "con tus cuentas. Elige a cuál entra el dinero y el saldo "
+                            "se actualiza solo (un pago a la TC baja la deuda).",
                             className="small text-muted",
                         ),
                         html.Hr(),
@@ -1151,6 +1167,8 @@ def actualizar_kpis(balances, presup_data, txs_data, rango):
     # movimientos sino de restarle el disponible: se dice de dónde sale.
     if balances.get("tarjetas_deducidas"):
         sub_deuda = f"Tope {fmt(tope_tc)} − disponible {fmt(credito_libre)}"
+        if balances.get("tarjetas_ajustadas"):
+            sub_deuda += " · ya con lo movido después"
     else:
         sub_deuda = "Saldo actual en tarjetas de crédito"
 
@@ -1221,6 +1239,32 @@ def actualizar_cuentas(cuentas_data):
     if not cuentas_data:
         return []
     return [{"label": c["Nombre_Cuenta"], "value": c["Nombre_Cuenta"]} for c in cuentas_data]
+
+
+@app.callback(
+    Output("campo-subcategoria", "style"),
+    Output("campo-destino", "style"),
+    Output("inp-destino", "options"),
+    Input("inp-tipo", "value"),
+    Input("inp-cuenta", "value"),
+    Input("store-cuentas", "data"),
+)
+def alternar_campo_destino(tipo, origen, cuentas_data):
+    """
+    En las transferencias, el destino se elige de una lista; en lo demás, la
+    subcategoría sigue siendo texto libre.
+
+    De la lista se quita la cuenta de origen: transferirse dinero a uno mismo
+    no es una transferencia, y ofrecerlo solo invita a equivocarse.
+    """
+    oculto, visible = {"display": "none"}, {}
+
+    if tipo != "Transferencia":
+        return visible, oculto, []
+
+    cuentas = [c.get("Nombre_Cuenta", "") for c in (cuentas_data or [])]
+    opciones = [{"label": n, "value": n} for n in cuentas if n and n != origen]
+    return oculto, visible, opciones
 # ── Callback Filtro de Tiempo en Memoria ──────────────────────────────────────
 
 @app.callback(
@@ -1263,12 +1307,14 @@ def mostrar_rango_activo(rango):
     Output("inp-subcategoria", "value"),
     Output("inp-detalle", "value"),
     Output("inp-monto", "value"),
+    Output("inp-destino", "value"),
     Input("btn-guardar", "n_clicks"),
     State("inp-fecha", "value"),
     State("inp-responsable", "value"),
     State("inp-tipo", "value"),
     State("inp-categoria", "value"),
     State("inp-subcategoria", "value"),
+    State("inp-destino", "value"),
     State("inp-cuenta", "value"),
     State("inp-detalle", "value"),
     State("inp-monto", "value"),
@@ -1277,12 +1323,18 @@ def mostrar_rango_activo(rango):
     prevent_initial_call=True,
 )
 def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
-                        subcategoria, cuenta, detalle, monto,
+                        subcategoria, destino, cuenta, detalle, monto,
                         id_edicion, n_intervals):
-    sin_cambios = (no_update,) * 9
+    sin_cambios = (no_update,) * 10
 
     if not n_clicks:
         return sin_cambios
+
+    # En una transferencia el destino viaja en Subcategoria, que es donde lo
+    # busca el cálculo de saldos. Lo elige el desplegable, no se teclea.
+    es_transferencia = tipo == "Transferencia"
+    if es_transferencia:
+        subcategoria = destino or ""
 
     # Validaciones
     errores = []
@@ -1298,8 +1350,15 @@ def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
     if monto_val <= 0:
         errores.append("Monto debe ser mayor a 0.")
 
+    # Sin destino, una transferencia solo descuenta del origen y deja la cuenta
+    # que recibe el dinero intacta. Antes se guardaba así, en silencio, y un
+    # pago a la tarjeta no bajaba la deuda sin que nadie se enterara.
+    if es_transferencia and not subcategoria:
+        errores.append("Cuenta destino requerida: sin ella el pago sale de la "
+                       "cuenta de origen pero no entra en ninguna parte.")
+
     def error(msg):
-        return (msg, "danger", True) + (no_update,) * 6
+        return (msg, "danger", True) + (no_update,) * 7
 
     if errores:
         return error(" | ".join(errores))
@@ -1339,7 +1398,7 @@ def guardar_transaccion(n_clicks, fecha, responsable, tipo, categoria,
         # "Guardar" sobrescribía la transacción recién editada en vez de crear
         # una nueva.
         return (msg, "success", True, (n_intervals or 0) + 1,
-                None, BTN_GUARDAR_TXT, "", "", None)
+                None, BTN_GUARDAR_TXT, "", "", None, None)
 
     except Exception as e:
         logger.exception("Error inesperado al guardar la transacción")
@@ -1499,6 +1558,9 @@ def habilitar_botones(selected_rows):
     Output("inp-cuenta", "value"),
     # allow_duplicate: estas salidas también las escribe `guardar_transaccion`.
     Output("inp-subcategoria", "value", allow_duplicate=True),
+    # El mismo valor va a los dos campos: solo uno está a la vista según el
+    # Tipo, y el desplegable ignora un valor que no esté entre sus opciones.
+    Output("inp-destino", "value", allow_duplicate=True),
     Output("inp-detalle", "value", allow_duplicate=True),
     Output("inp-monto", "value", allow_duplicate=True),
     Output("store-id-edicion", "data", allow_duplicate=True),
@@ -1512,7 +1574,7 @@ def habilitar_botones(selected_rows):
     prevent_initial_call=True,
 )
 def cargar_edicion(n_clicks, selected_rows, data):
-    sin_cambios = (no_update,) * 10
+    sin_cambios = (no_update,) * 11
     if not n_clicks or not selected_rows or not data:
         return sin_cambios
 
@@ -1532,6 +1594,7 @@ def cargar_edicion(n_clicks, selected_rows, data):
         fila.get("Tipo", ""),
         fila.get("Cuenta_Origen", ""),
         fila.get("Subcategoria", ""),
+        fila.get("Subcategoria", ""),   # el desplegable de destino
         fila.get("Detalle", ""),
         monto_val,
         fila.get("ID_Tx", ""),

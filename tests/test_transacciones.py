@@ -8,15 +8,18 @@ SALIDAS_GUARDAR = [
     ("alerta-formulario", "children"), ("alerta-formulario", "color"),
     ("alerta-formulario", "is_open"), ("intervalo-refresh", "n_intervals"),
     ("store-id-edicion", "data"), ("btn-guardar", "children"),
-    ("inp-subcategoria", "value"), ("inp-detalle", "value"), ("inp-monto", "value"),
+    ("inp-subcategoria", "value"), ("inp-detalle", "value"),
+    ("inp-monto", "value"), ("inp-destino", "value"),
 ]
 
 
 def estado_guardar(monto=1500, id_edicion=None, **extra):
+    # El orden importa: es el de los State del callback.
     campos = {
         "inp-fecha": dia_de_ciclo(1), "inp-responsable": "Jose",
         "inp-tipo": "Egreso", "inp-categoria": "Hogar", "inp-subcategoria": "",
-        "inp-cuenta": "TC Qik", "inp-detalle": "prueba", "inp-monto": monto,
+        "inp-destino": None, "inp-cuenta": "TC Qik", "inp-detalle": "prueba",
+        "inp-monto": monto,
     }
     campos.update(extra)
     return ([(k, "value", v) for k, v in campos.items()]
@@ -150,3 +153,71 @@ def test_los_montos_de_la_tabla_son_numericos(llamar):
     )
     montos = [f["Monto"] for f in respuesta["tabla-transacciones"]["data"]]
     assert all(isinstance(m, (int, float)) for m in montos)
+
+
+# ── Cuenta destino de las transferencias ─────────────────────────────────────
+# El destino tiene que coincidir letra por letra con una cuenta registrada o el
+# saldo que recibe el dinero no se actualiza. Antes se tecleaba a mano en
+# Subcategoría, sin ayuda y sin aviso al fallar: un pago a la tarjeta salía del
+# banco y la deuda se quedaba igual.
+
+CUENTAS = [{"Nombre_Cuenta": "Banco Popular", "Tipo_Cuenta": "Cuenta de Ahorro"},
+           {"Nombre_Cuenta": "TC Qik", "Tipo_Cuenta": "Tarjeta de Crédito"},
+           {"Nombre_Cuenta": "Fondo Emergencia", "Tipo_Cuenta": "Fondo Inversión"}]
+
+
+def test_el_destino_solo_se_pide_en_las_transferencias(app_mod):
+    subcat, destino, _ = app_mod.alternar_campo_destino("Egreso", "TC Qik", CUENTAS)
+    assert subcat == {} and destino == {"display": "none"}
+
+    subcat, destino, _ = app_mod.alternar_campo_destino(
+        "Transferencia", "Banco Popular", CUENTAS)
+    assert subcat == {"display": "none"} and destino == {}
+
+
+def test_la_lista_de_destinos_excluye_la_cuenta_de_origen(app_mod):
+    # Transferirse dinero a uno mismo no es una transferencia; ofrecerlo solo
+    # invita a equivocarse.
+    _, _, opciones = app_mod.alternar_campo_destino(
+        "Transferencia", "Banco Popular", CUENTAS)
+
+    assert [o["value"] for o in opciones] == ["TC Qik", "Fondo Emergencia"]
+
+
+def transferir(llamar, **campos):
+    """Guarda una transferencia. Las claves llevan guion, como los id de Dash."""
+    base = {"inp-tipo": "Transferencia", "inp-categoria": "Pago TC",
+            "inp-cuenta": "Banco Popular"}
+    base.update(campos)
+    return guardar(llamar, **base)
+
+
+def test_una_transferencia_sin_destino_no_se_guarda(llamar, db_doble):
+    respuesta = transferir(llamar)
+
+    assert db_doble.insertadas == [], "no puede guardarse a medias"
+    assert "Cuenta destino requerida" in respuesta["alerta-formulario"]["children"]
+    assert respuesta["alerta-formulario"]["color"] == "danger"
+
+
+def test_el_destino_elegido_se_guarda_donde_lo_busca_el_calculo(llamar, db_doble):
+    # El cálculo de saldos lee el destino de Subcategoria, así que ahí va.
+    transferir(llamar, **{"inp-destino": "TC Qik"})
+
+    assert len(db_doble.insertadas) == 1
+    assert db_doble.insertadas[0]["Subcategoria"] == "TC Qik"
+
+
+def test_el_destino_manda_sobre_lo_que_quedara_escrito_a_mano(llamar, db_doble):
+    # Si alguien tecleó algo antes de cambiar el Tipo, gana el desplegable: es
+    # el único que garantiza un nombre válido.
+    transferir(llamar, **{"inp-subcategoria": "Qik a secas",
+                          "inp-destino": "TC Qik"})
+
+    assert db_doble.insertadas[0]["Subcategoria"] == "TC Qik"
+
+
+def test_en_un_egreso_la_subcategoria_sigue_siendo_libre(llamar, db_doble):
+    guardar(llamar, **{"inp-subcategoria": "Supermercado"})
+
+    assert db_doble.insertadas[0]["Subcategoria"] == "Supermercado"

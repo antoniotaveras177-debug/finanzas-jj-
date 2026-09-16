@@ -46,12 +46,12 @@ finanzas_pareja/
    | Hoja | Columnas |
    |------|----------|
    | `Transacciones` | ID_Tx, Fecha, Responsable, Tipo, Categoria, Subcategoria, Cuenta_Origen, Detalle, Monto |
-   | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito, Disponible_Credito |
+   | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito, Disponible_Credito, Disponible_Actualizado |
    | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
    | `Validaciones_Diarias` | Fecha, Responsable, Estado, Comentario, Timestamp |
 
    La hoja `Validaciones_Diarias` se crea sola la primera vez que se usa, y las
-   columnas `Limite_Credito` y `Disponible_Credito` se añaden solas al arrancar
+   columnas de tarjeta (`Limite_Credito` y compañía) se añaden solas al arrancar
    si todavía no están. Ver **Deuda de las tarjetas** más abajo.
 
 2. **Crear un proyecto en Google Cloud Console** → https://console.cloud.google.com
@@ -389,10 +389,12 @@ docker-compose down
 | Pago a TC desde banco | Transferencia | Ahorros Banreservas | `TC Qik` | Reduce banco, reduce deuda TC |
 | Depósito a ahorro | Transferencia | Ahorros Banreservas | `Fondo Emergencia` | Reduce banco, aumenta el fondo |
 
-> **Importante — cuenta destino.** En las transferencias, escribe en
-> **Subcategoría** el nombre *exacto* de la cuenta que recibe el dinero. Sin ese
-> dato solo se descuenta de la cuenta de origen y el saldo destino no se
-> actualiza (un pago a la tarjeta no bajaría la deuda).
+> **Cuenta destino.** Al elegir **Tipo: Transferencia**, la Subcategoría se
+> convierte en un desplegable **«Cuenta destino»** con tus cuentas (menos la de
+> origen). Se elige, no se teclea: el nombre tiene que coincidir letra por letra
+> o el saldo destino no se actualiza, y un pago a la tarjeta no bajaría la
+> deuda. Si se intenta guardar una transferencia sin destino, **la app lo dice
+> y no la guarda** en vez de dejarla a medias en silencio.
 >
 > Si prefieres una columna dedicada, añade `Cuenta_Destino` a la hoja
 > `Transacciones`: tiene prioridad sobre `Subcategoría`.
@@ -405,16 +407,29 @@ aplicó. Por eso, en la hoja `Cuentas_y_Tarjetas` hay dos columnas por tarjeta:
 
 | Columna | Qué se pone |
 |---------|-------------|
-| `Limite_Credito` | El tope de la tarjeta |
+| `Limite_Credito` | El tope de la tarjeta. **Es el interruptor**: vacío o en cero, la tarjeta se calcula como siempre |
 | `Disponible_Credito` | Lo que el banco dice que te queda disponible |
+| `Disponible_Actualizado` | *(opcional)* La fecha en que miraste ese disponible, `AAAA-MM-DD` |
 
-Con las dos rellenas, el dashboard muestra **`tope − disponible`**, que es la
-deuda real, y debajo de la cifra lo dice: «Tope RD$ 150,000 − disponible
-RD$ 115,700». Basta con actualizar el disponible cuando mires la app del banco.
+Con el tope y el disponible rellenos, el dashboard muestra **`tope −
+disponible`**, que es la deuda real, y debajo de la cifra lo dice: «Tope
+RD$ 150,000 − disponible RD$ 115,700».
 
-Las columnas **se añaden solas** al arrancar si no existen, y mientras estén
-vacías la tarjeta sigue calculándose sumando los movimientos, como siempre. Se
-puede configurar una tarjeta y dejar otra sin configurar: cada una va por su
+#### Para que un pago se vea sin esperar al banco
+
+La cifra del banco es una foto de un momento: si pagas la tarjeta hoy, no
+cambia hasta que vuelvas a mirar. Para eso está `Disponible_Actualizado`. Con
+la fecha puesta, a la cifra del banco se le suma **lo registrado después de esa
+fecha**, y un pago se ve al momento. El subtítulo lo avisa: «… · ya con lo
+movido después».
+
+Sin fecha no se ajusta nada, y es lo correcto: no se sabría qué movimientos ya
+venían incluidos en la cifra del banco y se contarían dos veces. Cuando vuelvas
+a mirar el banco, actualiza **el disponible y la fecha juntos**.
+
+Las columnas **se añaden solas** al arrancar si no existen, y mientras el tope
+esté vacío la tarjeta sigue calculándose sumando los movimientos, como siempre.
+Se puede configurar una tarjeta y dejar otra sin configurar: cada una va por su
 cuenta.
 
 ### Presupuesto frente a los ingresos
@@ -595,7 +610,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**244 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**258 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -608,7 +623,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 244 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 258 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al

@@ -91,7 +91,16 @@ COLS_CUENTAS_TC = [
     "Limite_Credito", "Disponible_Credito"
 ]
 
-COLS_CUENTAS = COLS_CUENTAS_BASE + COLS_CUENTAS_TC
+# Fecha (AAAA-MM-DD) en que se miró ese disponible en el banco. Es lo que
+# permite ajustar la deuda con lo registrado DESPUÉS: sin ella no hay forma de
+# saber qué movimientos ya venían incluidos en la cifra del banco, y sumarlos
+# todos los contaría dos veces. Vacía, no se ajusta nada.
+COL_TC_FECHA = "Disponible_Actualizado"
+
+COLS_CUENTAS = COLS_CUENTAS_BASE + COLS_CUENTAS_TC + [COL_TC_FECHA]
+
+# Columnas de texto; el resto se leen como importe.
+COLS_CUENTAS_TEXTO = ("Nombre_Cuenta", "Tipo_Cuenta", COL_TC_FECHA)
 
 COLS_PRESUPUESTO = [
     "Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"
@@ -425,7 +434,7 @@ class GoogleSheetsDB:
             df = pd.DataFrame(data) if data else _empty_df(COLS_CUENTAS)
             for col in COLS_CUENTAS:
                 if col not in df.columns:
-                    df[col] = "" if col in ("Nombre_Cuenta", "Tipo_Cuenta") else 0
+                    df[col] = "" if col in COLS_CUENTAS_TEXTO else 0
             for col in ["Balance_Inicial"] + COLS_CUENTAS_TC:
                 df[col] = df[col].map(_parse_monto)
             logger.info(f"Leídas {len(df)} cuentas.")
@@ -618,13 +627,29 @@ class GoogleSheetsDB:
                     "balance": _parse_monto(row["Balance_Inicial"]),
                     "limite":  _parse_monto(row.get("Limite_Credito", 0)),
                     "disponible_tc": _parse_monto(row.get("Disponible_Credito", 0)),
+                    # Desde cuándo vale el disponible, y qué se ha movido después.
+                    "desde": str(row.get(COL_TC_FECHA, "") or "").strip()[:10],
+                    "movido_despues": 0.0,
                 }
+
+            def aplicar(nombre_cuenta: str, delta: float, fecha_tx: str) -> None:
+                """
+                Suma `delta` al saldo, y aparte a lo movido tras la fecha del
+                disponible. Ese segundo total es lo que deja que la deuda de una
+                tarjeta reaccione a un pago sin esperar a mirar el banco.
+                """
+                datos = balances[nombre_cuenta]
+                datos["balance"] += delta
+                desde = datos.get("desde", "")
+                if desde and str(fecha_tx)[:10] > desde:
+                    datos["movido_despues"] += delta
 
             if not df_tx.empty:
                 for _, tx in df_tx.iterrows():
                     cuenta = str(tx.get("Cuenta_Origen", "") or "").strip()
                     tipo   = tx.get("Tipo", "")
                     monto  = _parse_monto(tx.get("Monto", 0))
+                    fecha  = str(tx.get("Fecha", "") or "")
 
                     if cuenta not in balances:
                         continue
@@ -632,25 +657,25 @@ class GoogleSheetsDB:
                     tipo_cuenta = balances[cuenta]["tipo"]
 
                     if tipo == "Ingreso":
-                        balances[cuenta]["balance"] += monto
+                        aplicar(cuenta, monto, fecha)
                     elif tipo == "Egreso":
                         if tipo_cuenta in TIPOS_PASIVO:
-                            balances[cuenta]["balance"] += monto  # Aumenta la deuda
+                            aplicar(cuenta, monto, fecha)     # Aumenta la deuda
                         else:
-                            balances[cuenta]["balance"] -= monto
+                            aplicar(cuenta, -monto, fecha)
                     elif tipo == "Transferencia":
                         # Sale dinero de la cuenta de origen...
-                        balances[cuenta]["balance"] -= monto
+                        aplicar(cuenta, -monto, fecha)
                         # ...y entra en la de destino, si se pudo identificar.
                         destino = _resolver_cuenta_destino(tx, balances, cuenta)
                         if destino:
                             if balances[destino]["tipo"] in TIPOS_PASIVO:
-                                balances[destino]["balance"] -= monto  # Abona la deuda
+                                aplicar(destino, -monto, fecha)  # Abona la deuda
                             else:
-                                balances[destino]["balance"] += monto
+                                aplicar(destino, monto, fecha)
 
             # ── Métricas agregadas ─────────────────────────────────────────
-            deuda_tc, tope_tc, credito_disponible, deducidas = _deuda_tarjetas(balances)
+            tc = _deuda_tarjetas(balances)
             total_ahorro = sum(v["balance"] for v in balances.values() if v["tipo"] in TIPOS_AHORRO)
             disponible   = sum(v["balance"] for v in balances.values() if v["tipo"] == "Cuenta de Ahorro")
 
@@ -668,10 +693,11 @@ class GoogleSheetsDB:
             # float() explícito: los tipos de numpy no son serializables a JSON.
             return {
                 "balances":     balances,
-                "deuda_tc":     abs(float(deuda_tc)),
-                "tope_tc":      float(tope_tc),
-                "credito_disponible": float(credito_disponible),
-                "tarjetas_deducidas": deducidas,
+                "deuda_tc":     abs(float(tc["deuda"])),
+                "tope_tc":      float(tc["tope"]),
+                "credito_disponible": float(tc["disponible"]),
+                "tarjetas_deducidas": tc["deducidas"],
+                "tarjetas_ajustadas": tc["ajustadas"],
                 "total_ahorro": float(total_ahorro),
                 "disponible":   float(disponible),
                 "gasto_mes":    gasto_mes,
@@ -681,6 +707,7 @@ class GoogleSheetsDB:
             return {
                 "balances": {}, "deuda_tc": 0, "tope_tc": 0,
                 "credito_disponible": 0, "tarjetas_deducidas": 0,
+                "tarjetas_ajustadas": 0,
                 "total_ahorro": 0, "disponible": 0, "gasto_mes": 0
             }
 
@@ -940,34 +967,57 @@ def _deuda_tarjetas(balances: dict) -> tuple:
        ha ido calculando, como hasta ahora. Así una tarjeta sin configurar
        sigue contando.
 
-    Devuelve (deuda, tope, disponible, cuántas tarjetas usaron la forma 1).
+    Con la fecha del disponible puesta (`Disponible_Actualizado`), a la cifra
+    del banco se le suma lo registrado DESPUÉS de esa fecha: así un pago a la
+    tarjeta se ve al momento, sin esperar a volver a mirar el banco. Sin fecha
+    no se ajusta nada, porque no se sabría qué movimientos ya estaban
+    incluidos y se contarían dos veces.
+
+    Devuelve un dict con deuda, tope, disponible y cuántas tarjetas usaron cada
+    forma.
     """
     deducida = tope = disponible = 0.0
     por_movimientos = 0.0
-    deducidas = 0
+    deducidas = ajustadas = 0
 
     for nombre, datos in balances.items():
         if datos.get("tipo") != "Tarjeta de Crédito":
             continue
 
         limite = float(datos.get("limite") or 0)
-        if limite > 0:
-            libre = float(datos.get("disponible_tc") or 0)
-            # Un disponible mayor que el tope solo puede ser una errata al
-            # teclear: se muestra deuda cero, que canta lo bastante.
-            if libre > limite:
-                logger.warning(f"'{nombre}': el disponible ({libre}) supera al "
-                               f"tope ({limite}). Revisa la hoja de cuentas.")
-            deducida += max(0.0, limite - libre)
-            tope += limite
-            disponible += min(libre, limite)
-            deducidas += 1
-        else:
+        if limite <= 0:
             por_movimientos += float(datos.get("balance") or 0)
+            continue
+
+        libre = float(datos.get("disponible_tc") or 0)
+        # Un disponible mayor que el tope solo puede ser una errata al
+        # teclear: se muestra deuda cero, que canta lo bastante.
+        if libre > limite:
+            logger.warning(f"'{nombre}': el disponible ({libre}) supera al "
+                           f"tope ({limite}). Revisa la hoja de cuentas.")
+
+        usada = max(0.0, limite - libre)
+        # Lo movido después va en el mismo signo que el saldo de un pasivo:
+        # positivo si se gastó más, negativo si se pagó.
+        movido = float(datos.get("movido_despues") or 0)
+        if movido:
+            usada = max(0.0, min(limite, usada + movido))
+            ajustadas += 1
+
+        deducida += usada
+        tope += limite
+        disponible += limite - usada
+        deducidas += 1
 
     # El abs() va sobre la suma, no sobre cada tarjeta: es como se ha calculado
     # siempre, y así una tarjeta pagada de más compensa a otra con deuda.
-    return deducida + abs(por_movimientos), tope, disponible, deducidas
+    return {
+        "deuda": deducida + abs(por_movimientos),
+        "tope": tope,
+        "disponible": disponible,
+        "deducidas": deducidas,
+        "ajustadas": ajustadas,
+    }
 
 
 def _resolver_cuenta_destino(tx, balances: dict, origen: str) -> Optional[str]:
