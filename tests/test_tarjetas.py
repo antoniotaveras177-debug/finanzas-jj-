@@ -198,3 +198,108 @@ def test_las_hojas_se_preparan_al_importar_y_no_solo_con_python_app_py():
     assert any(es_la_llamada(n) for n in ast.parse(fuente).body), (
         "app.py debe llamar a db.initialize_sheets() al importarse, no solo "
         "dentro del bloque __main__")
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║          LA DEUDA REACCIONA A LO REGISTRADO DESPUÉS DEL BANCO             ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+# Con la fecha del disponible puesta, un pago a la tarjeta se ve al momento en
+# vez de esperar a volver a mirar el banco. Sin fecha no se ajusta nada: no se
+# sabría qué movimientos ya venían incluidos y se contarían dos veces.
+
+def tarjeta_con_fecha(tope=100_000, libre=68_500, desde=None):
+    c = cuenta("TC Qik", tope=tope, libre=libre)
+    c["Disponible_Actualizado"] = desde if desde is not None else dia_de_ciclo(1)
+    return c
+
+
+def pago_tc(cuando, monto=10_000):
+    """Una transferencia del banco a la tarjeta: abona la deuda."""
+    return {"Fecha": cuando, "Tipo": "Transferencia", "Categoria": "Pago TC",
+            "Cuenta_Origen": "Banco Popular", "Subcategoria": "TC Qik",
+            "Monto": monto}
+
+
+def compra_tc(cuando, monto=4_000):
+    return {"Fecha": cuando, "Tipo": "Egreso", "Categoria": "Hogar",
+            "Cuenta_Origen": "TC Qik", "Subcategoria": "", "Monto": monto}
+
+
+BANCO = cuenta("Banco Popular", tipo="Cuenta de Ahorro", balance=200_000)
+
+
+def test_un_pago_posterior_baja_la_deuda_al_momento():
+    b = balances_de([tarjeta_con_fecha(desde=dia_de_ciclo(1)), BANCO],
+                    [pago_tc(dia_de_ciclo(5), 10_000)])
+
+    assert b["deuda_tc"] == 21_500, "31.500 del banco menos los 10.000 pagados"
+    assert b["credito_disponible"] == 78_500
+    assert b["tarjetas_ajustadas"] == 1
+
+
+def test_una_compra_posterior_sube_la_deuda():
+    b = balances_de([tarjeta_con_fecha(desde=dia_de_ciclo(1)), BANCO],
+                    [compra_tc(dia_de_ciclo(5), 4_000)])
+
+    assert b["deuda_tc"] == 35_500
+    assert b["tarjetas_ajustadas"] == 1
+
+
+def test_lo_anterior_a_la_fecha_no_se_cuenta_dos_veces():
+    """
+    Lo de antes de la fecha ya está dentro de la cifra del banco. Sumarlo otra
+    vez sería el error más fácil de cometer aquí, y el más difícil de ver.
+    """
+    b = balances_de([tarjeta_con_fecha(desde=dia_de_ciclo(10)), BANCO],
+                    [pago_tc(dia_de_ciclo(3), 10_000),      # antes: ya incluido
+                     compra_tc(dia_de_ciclo(5), 4_000)])    # antes: ya incluido
+
+    assert b["deuda_tc"] == 31_500, "debe quedarse en la cifra del banco"
+    assert b["tarjetas_ajustadas"] == 0
+
+
+def test_el_mismo_dia_de_la_consulta_no_se_ajusta():
+    # La cifra del banco es la del cierre de ese día: lo de ese día ya está.
+    b = balances_de([tarjeta_con_fecha(desde=dia_de_ciclo(5)), BANCO],
+                    [pago_tc(dia_de_ciclo(5), 10_000)])
+
+    assert b["deuda_tc"] == 31_500
+    assert b["tarjetas_ajustadas"] == 0
+
+
+def test_sin_fecha_no_se_ajusta_aunque_haya_movimientos():
+    # Es el comportamiento de quien todavía no ha rellenado la columna nueva.
+    b = balances_de([tarjeta_con_fecha(desde=""), BANCO],
+                    [pago_tc(dia_de_ciclo(5), 10_000)])
+
+    assert b["deuda_tc"] == 31_500
+    assert b["tarjetas_ajustadas"] == 0
+    assert b["tarjetas_deducidas"] == 1
+
+
+def test_los_pagos_y_las_compras_se_compensan():
+    b = balances_de([tarjeta_con_fecha(desde=dia_de_ciclo(1)), BANCO],
+                    [pago_tc(dia_de_ciclo(4), 10_000),
+                     compra_tc(dia_de_ciclo(6), 4_000)])
+
+    assert b["deuda_tc"] == 25_500   # 31.500 − 10.000 + 4.000
+
+
+def test_pagar_mas_de_lo_que_se_debe_no_da_deuda_negativa():
+    b = balances_de([tarjeta_con_fecha(desde=dia_de_ciclo(1)), BANCO],
+                    [pago_tc(dia_de_ciclo(5), 999_000)])
+
+    assert b["deuda_tc"] == 0
+    assert b["credito_disponible"] == 100_000, "como mucho, el tope entero"
+
+
+def test_el_ajuste_no_toca_a_las_tarjetas_sin_tope():
+    # Una tarjeta sin configurar sigue con el cálculo de siempre.
+    sin_tope = cuenta("TC Vieja")
+    b = balances_de([sin_tope, BANCO],
+                    [{"Fecha": dia_de_ciclo(5), "Tipo": "Egreso",
+                      "Categoria": "Hogar", "Cuenta_Origen": "TC Vieja",
+                      "Subcategoria": "", "Monto": 3_000}])
+
+    assert b["deuda_tc"] == 3_000
+    assert b["tarjetas_ajustadas"] == 0
