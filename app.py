@@ -17,8 +17,8 @@ import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
 
-from database import (db, DIA_INICIO_CICLO, inicio_ciclo, fin_ciclo,
-                      etiqueta_ciclo, desplazar_ciclos)
+from database import (db, DIA_INICIO_CICLO, TIPOS_PASIVO, inicio_ciclo,
+                      fin_ciclo, etiqueta_ciclo, desplazar_ciclos)
 import facturas
 import notificaciones
 import avisos
@@ -2054,25 +2054,35 @@ def actualizar_patrimonio(balances):
     for nombre, info in balances["balances"].items():
         tipo    = info.get("tipo", "")
         balance = info.get("balance", 0)
-        row     = html.Tr([
+
+        if tipo in TIPOS_PASIVO:
+            # Lo que se debe, con la MISMA cifra que suma el KPI "Deuda Total
+            # TC": si la tarjeta trae tope y disponible, la deuda que dedujo
+            # `calcular_balances`; si no, el saldo de los movimientos.
+            # Calcularla aquí por segunda vez es justo lo que hacía que esta
+            # tabla y el KPI enseñaran números distintos.
+            deducida = info.get("deuda")
+            monto = abs(balance) if deducida is None else float(deducida)
+            # En un pasivo el verde es deber cero, no un saldo positivo.
+            color = "#27ae60" if monto < 0.005 else "#e74c3c"
+            destino = pasivos
+        else:
+            monto   = abs(balance)
+            color   = "#27ae60" if balance >= 0 else "#e74c3c"
+            destino = activos
+
+        destino.append(html.Tr([
             html.Td(nombre, className="fw-semibold"),
             html.Td(tipo, className="text-muted small"),
-            html.Td(
-                f"RD$ {abs(balance):,.2f}",
-                style={"color": "#27ae60" if balance >= 0 else "#e74c3c"}
-            ),
-        ])
-        if tipo in ["Tarjeta de Crédito", "Préstamo"]:
-            pasivos.append(row)
-        else:
-            activos.append(row)
+            html.Td(f"RD$ {monto:,.2f}", style={"color": color}),
+        ]))
 
-    def make_table(rows, empty_msg):
+    def make_table(rows, empty_msg, titulo_monto="Balance"):
         if not rows:
             return dbc.Alert(empty_msg, color="info")
         return dbc.Table(
             [
-                html.Thead(html.Tr([html.Th("Cuenta"), html.Th("Tipo"), html.Th("Balance")])),
+                html.Thead(html.Tr([html.Th("Cuenta"), html.Th("Tipo"), html.Th(titulo_monto)])),
                 html.Tbody(rows),
             ],
             responsive=True, striped=True, size="sm",
@@ -2080,7 +2090,7 @@ def actualizar_patrimonio(balances):
 
     return (
         make_table(activos, "No hay activos registrados."),
-        make_table(pasivos, "No hay pasivos registrados. ¡Excelente! 🎉"),
+        make_table(pasivos, "No hay pasivos registrados. ¡Excelente! 🎉", "Deuda"),
     )
 
 

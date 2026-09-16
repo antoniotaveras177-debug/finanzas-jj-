@@ -7,6 +7,7 @@ disponible que dice el banco, la deuda se deduce de restarlos, que es la cifra
 real con sus intereses y sus cargos. Sin tope, se sigue como siempre.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -303,3 +304,114 @@ def test_el_ajuste_no_toca_a_las_tarjetas_sin_tope():
 
     assert b["deuda_tc"] == 3_000
     assert b["tarjetas_ajustadas"] == 0
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║        "DEUDAS Y PASIVOS" ENSEÑA LO MISMO QUE EL KPI DEL DASHBOARD        ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+# Durante un tiempo la misma pantalla dio dos cifras distintas para lo mismo: el
+# KPI deducía la deuda del tope y la tabla la sacaba de sumar movimientos. Con
+# el `Balance_Inicial` en blanco, la tabla enseñaba como deuda lo único que
+# había registrado —el pago— y cero para la tarjeta sin movimientos.
+
+
+def cartera_real():
+    """
+    Las cuentas y el pago que destaparon el desacuerdo, con sus cifras.
+
+    Según el banco: la Qik debe 1.500 (5.000 − 3.500) y la Banreservas
+    11.823,48 (15.000 − 3.176,52). Después de esa lectura se pagan 1.000 a la
+    Qik, así que la deuda buena es 500 + 11.823,48 = 12.323,48.
+    """
+    qik = cuenta("TC Qik", tope=5_000, libre=3_500)
+    qik["Disponible_Actualizado"] = dia_de_ciclo(1)
+
+    banreservas = cuenta("TC Banreservas", tope=15_000, libre=3_176.52)
+    banreservas["Disponible_Actualizado"] = dia_de_ciclo(1)
+
+    ahorros = cuenta("Ahorros qik", tipo="Cuenta de Ahorro", balance=50_000)
+
+    pago = {"Fecha": dia_de_ciclo(3), "Tipo": "Transferencia",
+            "Categoria": "Pago TC", "Cuenta_Origen": "Ahorros qik",
+            "Subcategoria": "TC Qik", "Monto": 1_000.0}
+
+    return [qik, banreservas, ahorros], [pago]
+
+
+def test_cada_tarjeta_lleva_su_propia_deuda_deducida():
+    b = balances_de(*cartera_real())
+
+    assert b["balances"]["TC Qik"]["deuda"] == 500
+    assert b["balances"]["TC Banreservas"]["deuda"] == pytest.approx(11_823.48)
+    assert b["deuda_tc"] == pytest.approx(12_323.48)
+
+
+def test_las_deudas_por_tarjeta_suman_exactamente_el_kpi():
+    """Lo que hace que las dos vistas no puedan volver a contradecirse."""
+    b = balances_de(*cartera_real())
+
+    por_tarjeta = [c["deuda"] for c in b["balances"].values() if "deuda" in c]
+    assert sum(por_tarjeta) == pytest.approx(b["deuda_tc"])
+
+
+def test_la_tarjeta_sin_tope_no_finge_una_deuda_deducida():
+    # Sin tope no hay nada que deducir: quien la enseñe usa el saldo, y sabe
+    # que lo está usando.
+    b = balances_de([cuenta("TC Vieja", balance=7_000)])
+
+    assert "deuda" not in b["balances"]["TC Vieja"]
+    assert b["deuda_tc"] == 7_000
+
+
+def test_la_tabla_de_pasivos_enseña_la_deuda_deducida(llamar):
+    b = balances_de(*cartera_real())
+
+    r = llamar(
+        [("tabla-patrimonio", "children"), ("tabla-pasivos", "children")],
+        [("store-balances", "data", b)],
+    )
+    pasivos = json.dumps(r["tabla-pasivos"]["children"], ensure_ascii=False)
+
+    assert "RD$ 500.00" in pasivos
+    assert "RD$ 11,823.48" in pasivos
+    assert "RD$ 1,000.00" not in pasivos, "eso era el saldo de movimientos"
+    assert "RD$ 0.00" not in pasivos, "la Banreservas no debe cero"
+
+
+def test_la_tabla_de_pasivos_llama_deuda_a_su_columna(llamar):
+    # "Balance" invitaba a leer el número como un saldo a favor.
+    b = balances_de(*cartera_real())
+
+    r = llamar(
+        [("tabla-patrimonio", "children"), ("tabla-pasivos", "children")],
+        [("store-balances", "data", b)],
+    )
+
+    # Las comillas dejan fuera cualquier "Deuda…" que sea parte de otro texto.
+    assert '"Deuda"' in json.dumps(r["tabla-pasivos"]["children"], ensure_ascii=False)
+    assert '"Balance"' in json.dumps(r["tabla-patrimonio"]["children"])
+
+
+def test_una_tarjeta_sin_tope_sigue_saliendo_en_la_tabla(llamar):
+    b = balances_de([cuenta("TC Vieja", balance=7_000)])
+
+    r = llamar(
+        [("tabla-patrimonio", "children"), ("tabla-pasivos", "children")],
+        [("store-balances", "data", b)],
+    )
+
+    assert "RD$ 7,000.00" in json.dumps(r["tabla-pasivos"]["children"])
+
+
+def test_deber_cero_no_se_pinta_de_rojo(llamar):
+    # El verde de un pasivo es no deber nada, no un saldo positivo.
+    b = balances_de([cuenta("TC Qik", tope=5_000, libre=5_000)])
+
+    r = llamar(
+        [("tabla-patrimonio", "children"), ("tabla-pasivos", "children")],
+        [("store-balances", "data", b)],
+    )
+    pasivos = json.dumps(r["tabla-pasivos"]["children"])
+
+    assert "RD$ 0.00" in pasivos
+    assert "#e74c3c" not in pasivos, "no debe nada: no hay nada en rojo"
