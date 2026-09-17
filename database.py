@@ -676,6 +676,11 @@ class GoogleSheetsDB:
 
             # ── Métricas agregadas ─────────────────────────────────────────
             tc = _deuda_tarjetas(balances)
+            # Los préstamos no tienen tope del que deducir: van por
+            # movimientos, como una tarjeta sin configurar. Por eso su
+            # Balance_Inicial tiene que traer lo que se debe.
+            deuda_prestamos = sum(deuda_de(v) for v in balances.values()
+                                  if v["tipo"] == "Préstamo")
             total_ahorro = sum(v["balance"] for v in balances.values() if v["tipo"] in TIPOS_AHORRO)
             disponible   = sum(v["balance"] for v in balances.values() if v["tipo"] == "Cuenta de Ahorro")
 
@@ -698,6 +703,8 @@ class GoogleSheetsDB:
                 "credito_disponible": float(tc["disponible"]),
                 "tarjetas_deducidas": tc["deducidas"],
                 "tarjetas_ajustadas": tc["ajustadas"],
+                "deuda_prestamos": float(deuda_prestamos),
+                "deuda_total":  abs(float(tc["deuda"])) + float(deuda_prestamos),
                 "total_ahorro": float(total_ahorro),
                 "disponible":   float(disponible),
                 "gasto_mes":    gasto_mes,
@@ -951,6 +958,24 @@ def _parse_monto(valor) -> float:
     except ValueError:
         return 0.0
     return -numero if negativo else numero
+
+
+def deuda_de(datos: dict) -> float:
+    """
+    Lo que se debe en una cuenta de pasivo, tal y como se enseña.
+
+    Una sola definición para todo el que necesite la cifra —el KPI de Deuda
+    Total y la tabla de Deudas y Pasivos—, porque en cuanto hubo dos, las dos
+    vistas se contradijeron.
+
+    Si `_deuda_tarjetas` dedujo la deuda del tope, esa manda. Si no (una
+    tarjeta sin tope, o un préstamo, que no tiene del que deducir), es el saldo
+    de los movimientos, que en un pasivo va en positivo.
+    """
+    deducida = datos.get("deuda")
+    if deducida is not None:
+        return float(deducida)
+    return abs(float(datos.get("balance") or 0))
 
 
 def _deuda_tarjetas(balances: dict) -> tuple:
