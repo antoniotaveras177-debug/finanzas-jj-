@@ -292,6 +292,14 @@ recargar varias veces seguidas agotaba la cuota y devolvía `HTTP 429`.
 defecto). **Cada escritura invalida la caché**, de modo que al guardar, editar
 o eliminar el cambio se ve de inmediato sin esperar al TTL.
 
+**Un fallo de caché dispara una sola lectura.** Con la caché fría y varias
+peticiones a la vez, cada hilo fallaba la caché y cada hilo salía a pedir la
+misma hoja: la estampida que la caché existe justo para evitar. Ahora el primer
+hilo lee y los demás esperan su resultado (un cerrojo por hoja, así que una
+hoja lenta no atasca a las otras). Si la lectura falla no se guarda nada, para
+que el siguiente lo reintente en vez de quedarse con un vacío durante todo el
+TTL.
+
 > ⚠️ **Usa un solo worker.** La caché vive en memoria de cada proceso. Con
 > `--workers 2`, una escritura solo invalida la caché del worker que la
 > atendió y el otro puede servir datos viejos hasta que venza el TTL. Para una
@@ -650,7 +658,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**281 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**285 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -663,7 +671,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 281 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 285 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
