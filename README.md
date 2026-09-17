@@ -442,6 +442,23 @@ esté vacío la tarjeta sigue calculándose sumando los movimientos, como siempr
 Se puede configurar una tarjeta y dejar otra sin configurar: cada una va por su
 cuenta.
 
+#### Préstamos y ahorros: solo movimientos
+
+El ancla del tope es cosa de las tarjetas. Un **préstamo** o una **cuenta de
+ahorro** salen de sumar los movimientos sobre el `Balance_Inicial`, sin nada
+con qué contrastarlos, así que:
+
+- El `Balance_Inicial` del préstamo tiene que traer **lo que se debe**. En
+  blanco, la app cree que no debes nada y solo enseña lo que has pagado.
+- Si se olvida apuntar un gasto, el saldo se desvía y **no se corrige solo**:
+  conviene cuadrarlo con el banco de vez en cuando.
+
+Un préstamo sube con un Egreso que salga de él (un desembolso nuevo) y baja con
+una transferencia que le llegue. El KPI **Deuda Total TC** cuenta solo tarjetas;
+si hay algún préstamo aparece además **Deuda Total**, que suma las dos cosas y
+dice de dónde sale cada parte. Sin préstamos esa tarjeta no se muestra, porque
+repetiría la cifra de al lado.
+
 #### Una sola cifra por tarjeta en toda la página
 
 La tabla **Deudas y Pasivos** enseña, tarjeta por tarjeta, exactamente los
@@ -633,7 +650,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**273 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**281 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -646,7 +663,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 273 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 281 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al

@@ -415,3 +415,114 @@ def test_deber_cero_no_se_pinta_de_rojo(llamar):
 
     assert "RD$ 0.00" in pasivos
     assert "#e74c3c" not in pasivos, "no debe nada: no hay nada en rojo"
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║              DEUDA TOTAL: TARJETAS MÁS PRÉSTAMOS                          ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+# El KPI "Deuda Total TC" cuenta solo tarjetas, así que un préstamo no se veía
+# en ningún número de arriba: salía únicamente en la tabla de pasivos.
+
+
+def prestamo(nombre="Préstamo Carro", debe=300_000):
+    # Sin tope del que deducir, el Balance_Inicial ES lo que se debe.
+    return cuenta(nombre, tipo="Préstamo", balance=debe)
+
+
+def test_la_deuda_total_suma_tarjetas_y_prestamos():
+    b = balances_de([cuenta("TC Qik", tope=100_000, libre=68_500),   # debe 31.500
+                     prestamo(debe=300_000)])
+
+    assert b["deuda_tc"] == 31_500, "el de tarjetas no cambia"
+    assert b["deuda_prestamos"] == 300_000
+    assert b["deuda_total"] == 331_500
+
+
+def test_sin_prestamos_la_deuda_total_es_la_de_las_tarjetas():
+    b = balances_de([cuenta("TC Qik", tope=100_000, libre=68_500)])
+
+    assert b["deuda_prestamos"] == 0
+    assert b["deuda_total"] == b["deuda_tc"]
+
+
+def test_pagar_un_prestamo_baja_la_deuda_total():
+    pago = {"Fecha": dia_de_ciclo(3), "Tipo": "Transferencia",
+            "Categoria": "Transferencia entre Cuentas",
+            "Cuenta_Origen": "Banco Popular", "Subcategoria": "Préstamo Carro",
+            "Monto": 12_000.0}
+    b = balances_de([prestamo(debe=300_000), BANCO], [pago])
+
+    assert b["deuda_prestamos"] == 288_000
+    assert b["deuda_total"] == 288_000
+
+
+def test_un_egreso_contra_el_prestamo_sube_la_deuda_total():
+    # Un desembolso nuevo: se debe más.
+    mas = {"Fecha": dia_de_ciclo(3), "Tipo": "Egreso", "Categoria": "Deudas",
+           "Cuenta_Origen": "Préstamo Carro", "Subcategoria": "", "Monto": 5_000.0}
+    b = balances_de([prestamo(debe=300_000)], [mas])
+
+    assert b["deuda_total"] == 305_000
+
+
+def test_un_prestamo_sin_balance_inicial_no_inventa_deuda():
+    # El fallo que tuvieron las tarjetas: con la casilla en blanco, la app solo
+    # ve lo registrado. Aquí no hay tope del que deducir, así que se queda a
+    # cero en vez de enseñar el pago como si fuera la deuda.
+    pago = {"Fecha": dia_de_ciclo(3), "Tipo": "Transferencia",
+            "Categoria": "Transferencia entre Cuentas",
+            "Cuenta_Origen": "Banco Popular", "Subcategoria": "Préstamo Carro",
+            "Monto": 12_000.0}
+    b = balances_de([prestamo(debe=0), BANCO], [pago])
+
+    assert b["deuda_total"] == 12_000, (
+        "sin Balance_Inicial la cifra no puede ser buena; lo que no puede es "
+        "salir con el signo cambiado")
+
+
+def test_las_filas_de_pasivos_suman_la_deuda_total(llamar):
+    """La propiedad que hace que el KPI y la tabla no puedan discrepar."""
+    cuentas, txs = cartera_real()
+    b = balances_de(cuentas + [prestamo(debe=300_000)], txs)
+
+    r = llamar(
+        [("tabla-patrimonio", "children"), ("tabla-pasivos", "children")],
+        [("store-balances", "data", b)],
+    )
+    filas = json.dumps(r["tabla-pasivos"]["children"], ensure_ascii=False)
+
+    assert "RD$ 500.00" in filas            # TC Qik
+    assert "RD$ 11,823.48" in filas         # TC Banreservas
+    assert "RD$ 300,000.00" in filas        # Préstamo
+    assert b["deuda_total"] == pytest.approx(312_323.48)
+
+
+def test_el_kpi_de_deuda_total_aparece_si_hay_prestamos(llamar):
+    b = balances_de([cuenta("TC Qik", tope=100_000, libre=68_500),
+                     prestamo(debe=300_000)])
+
+    r = llamar([("kpi-row", "children")],
+               [("store-balances", "data", b),
+                ("store-presupuesto-crudo", "data", []),
+                ("store-transacciones", "data", []),
+                ("store-rango-fechas", "data", None)])
+    kpis = json.dumps(r["kpi-row"]["children"], ensure_ascii=False)
+
+    assert "Deuda Total" in kpis
+    assert "RD$ 331,500.00" in kpis
+    assert "Tarjetas RD$ 31,500.00 + préstamos RD$ 300,000.00" in kpis
+
+
+def test_sin_prestamos_no_se_repite_la_tarjeta_de_deuda(llamar):
+    # Sin préstamos diría lo mismo que "Deuda Total TC" y ocuparía sitio.
+    b = balances_de([cuenta("TC Qik", tope=100_000, libre=68_500)])
+
+    r = llamar([("kpi-row", "children")],
+               [("store-balances", "data", b),
+                ("store-presupuesto-crudo", "data", []),
+                ("store-transacciones", "data", []),
+                ("store-rango-fechas", "data", None)])
+    kpis = json.dumps(r["kpi-row"]["children"], ensure_ascii=False)
+
+    assert "Deuda Total TC" in kpis
+    assert '"Deuda Total"' not in kpis

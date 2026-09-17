@@ -17,8 +17,8 @@ import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
 
-from database import (db, DIA_INICIO_CICLO, TIPOS_PASIVO, inicio_ciclo,
-                      fin_ciclo, etiqueta_ciclo, desplazar_ciclos)
+from database import (db, DIA_INICIO_CICLO, TIPOS_PASIVO, deuda_de,
+                      inicio_ciclo, fin_ciclo, etiqueta_ciclo, desplazar_ciclos)
 import facturas
 import notificaciones
 import avisos
@@ -1121,6 +1121,13 @@ def actualizar_kpis(balances, presup_data, txs_data, rango):
     total_ahorro  = balances.get("total_ahorro", 0)
     tope_tc       = balances.get("tope_tc", 0)
     credito_libre = balances.get("credito_disponible", 0)
+    deuda_prest   = balances.get("deuda_prestamos", 0)
+    deuda_total   = balances.get("deuda_total", 0)
+
+    # La tarjeta de Deuda Total solo aparece si hay algún préstamo: sin ellos
+    # repetiría la cifra de al lado y ocuparía sitio para nada.
+    hay_prestamos = any(c.get("tipo") == "Préstamo"
+                        for c in balances.get("balances", {}).values())
 
     # Gasto y presupuesto sí son magnitudes de flujo: se acotan al período.
     # Ambos salen de los stores ya descargados, así que el filtro no provoca
@@ -1181,6 +1188,16 @@ def actualizar_kpis(balances, presup_data, txs_data, rango):
             "Deuda Total TC", fmt(deuda_tc),
             sub_deuda, "fa-credit-card", "#e74c3c"
         ), xs=12, sm=6, lg=4, xxl=True),
+    ]
+
+    if hay_prestamos:
+        cards.append(dbc.Col(kpi_card(
+            "Deuda Total", fmt(deuda_total),
+            f"Tarjetas {fmt(deuda_tc)} + préstamos {fmt(deuda_prest)}",
+            "fa-file-invoice-dollar", "#c0392b"
+        ), xs=12, sm=6, lg=4, xxl=True))
+
+    cards += [
         dbc.Col(kpi_card(
             "Total Ahorrado", fmt(total_ahorro),
             "Saldo actual: ahorros + inversión", "fa-piggy-bank", "#3498db"
@@ -2056,13 +2073,10 @@ def actualizar_patrimonio(balances):
         balance = info.get("balance", 0)
 
         if tipo in TIPOS_PASIVO:
-            # Lo que se debe, con la MISMA cifra que suma el KPI "Deuda Total
-            # TC": si la tarjeta trae tope y disponible, la deuda que dedujo
-            # `calcular_balances`; si no, el saldo de los movimientos.
-            # Calcularla aquí por segunda vez es justo lo que hacía que esta
+            # La misma definición que usan los KPIs de deuda, no una copia:
+            # calcularla aquí por segunda vez es justo lo que hacía que esta
             # tabla y el KPI enseñaran números distintos.
-            deducida = info.get("deuda")
-            monto = abs(balance) if deducida is None else float(deducida)
+            monto = deuda_de(info)
             # En un pasivo el verde es deber cero, no un saldo positivo.
             color = "#27ae60" if monto < 0.005 else "#e74c3c"
             destino = pasivos
