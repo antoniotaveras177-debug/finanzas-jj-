@@ -149,3 +149,107 @@ def test_es_segura_entre_hilos(db_con_hojas):
 
     assert not errores
     assert all(v <= 1 for v in contador.values()), "hubo estampida de lecturas"
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                 UN FALLO DE CACHÉ, UNA SOLA LECTURA                       ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+# `test_es_segura_entre_hilos` ya apuntaba aquí, pero solo cazaba el fallo
+# cuando la máquina iba cargada: en la CI saltaba una de cada quince veces y en
+# local casi nunca. Estas lo provocan siempre.
+
+
+class HojaLenta(HojaFalsa):
+    """Como HojaFalsa, pero la lectura tarda: abre la ventana de la carrera."""
+
+    def __init__(self, *args, tardanza=0.25, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.tardanza = tardanza
+
+    def get_all_records(self, expected_headers=None):
+        # Se cuenta ANTES de dormir: así el contador refleja a cuántos hilos se
+        # dejó entrar, que es lo que se quiere medir.
+        filas = super().get_all_records(expected_headers)
+        time.sleep(self.tardanza)
+        return filas
+
+
+@pytest.fixture
+def db_lenta():
+    db = D.GoogleSheetsDB()
+    contador = {}
+    hoja = HojaLenta([{"Nombre_Cuenta": "TC Qik",
+                       "Tipo_Cuenta": "Tarjeta de Crédito",
+                       "Balance_Inicial": 0}], contador, "cuentas")
+    db._get_worksheet = lambda clave: hoja
+    return db, contador
+
+
+def test_con_la_cache_fria_solo_lee_un_hilo(db_lenta):
+    """
+    Ocho hilos piden la misma hoja a la vez y la lectura tarda un cuarto de
+    segundo. Sin cerrojo de carga, los ocho fallan la caché y los ocho salen a
+    leer: es la estampida que la caché existe para evitar, y con la cuota de
+    Google Sheets en 60 lecturas por minuto se paga cara.
+    """
+    db, contador = db_lenta
+    listos = threading.Barrier(8)
+
+    def trabajar():
+        listos.wait()          # que arranquen todos a la vez, no en fila
+        db.get_cuentas()
+
+    hilos = [threading.Thread(target=trabajar) for _ in range(8)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
+
+    assert contador["cuentas"] == 1, (
+        f"leyeron {contador['cuentas']} hilos la misma hoja en vez de uno")
+
+
+def test_los_que_esperan_reciben_los_datos_igual(db_lenta):
+    # Esperar al que lee no puede salir gratis a cambio de devolver un vacío.
+    db, _ = db_lenta
+    listos = threading.Barrier(6)
+    resultados = []
+
+    def trabajar():
+        listos.wait()
+        resultados.append(db.get_cuentas())
+
+    hilos = [threading.Thread(target=trabajar) for _ in range(6)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
+
+    assert len(resultados) == 6
+    for df in resultados:
+        assert list(df["Nombre_Cuenta"]) == ["TC Qik"]
+
+
+def test_una_lectura_fallida_no_se_cachea(db_con_hojas):
+    """
+    Si la hoja no se pudo leer, el siguiente que pase tiene que reintentarlo.
+    Cachear el vacío dejaría la app en blanco durante todo el TTL por un
+    tropiezo de un segundo.
+    """
+    db, contador = db_con_hojas
+
+    # Así es como avisa `_get_worksheet` de que no pudo abrir la hoja.
+    original, db._get_worksheet = db._get_worksheet, lambda clave: None
+    assert db.get_cuentas().empty
+
+    db._get_worksheet = original
+    assert list(db.get_cuentas()["Nombre_Cuenta"]) == ["TC Qik"]
+    assert contador["cuentas"] == 1, "la segunda vez sí leyó"
+
+
+def test_cada_hoja_tiene_su_propio_cerrojo(db_con_hojas):
+    # Que una hoja lenta no atasque la lectura de otra.
+    db, _ = db_con_hojas
+
+    assert db._cerrojo_de("cuentas") is db._cerrojo_de("cuentas")
+    assert db._cerrojo_de("cuentas") is not db._cerrojo_de("transacciones")
