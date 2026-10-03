@@ -157,8 +157,9 @@ class DobleDB:
             df_ctas if df_ctas is not None else self.get_cuentas(),
         )
 
-    def calcular_presupuesto_vs_real(self, df_tx, df_presup):
-        return D.GoogleSheetsDB.calcular_presupuesto_vs_real(self, df_tx, df_presup)
+    def calcular_presupuesto_vs_real(self, df_tx, df_presup, df_cuentas=None):
+        return D.GoogleSheetsDB.calcular_presupuesto_vs_real(
+            self, df_tx, df_presup, df_cuentas)
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗

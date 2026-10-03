@@ -505,7 +505,8 @@ def test_el_kpi_de_deuda_total_aparece_si_hay_prestamos(llamar):
                [("store-balances", "data", b),
                 ("store-presupuesto-crudo", "data", []),
                 ("store-transacciones", "data", []),
-                ("store-rango-fechas", "data", None)])
+                ("store-rango-fechas", "data", None),
+                ("store-cuentas", "data", [])])
     kpis = json.dumps(r["kpi-row"]["children"], ensure_ascii=False)
 
     assert "Deuda Total" in kpis
@@ -521,7 +522,8 @@ def test_sin_prestamos_no_se_repite_la_tarjeta_de_deuda(llamar):
                [("store-balances", "data", b),
                 ("store-presupuesto-crudo", "data", []),
                 ("store-transacciones", "data", []),
-                ("store-rango-fechas", "data", None)])
+                ("store-rango-fechas", "data", None),
+                ("store-cuentas", "data", [])])
     kpis = json.dumps(r["kpi-row"]["children"], ensure_ascii=False)
 
     assert "Deuda Total TC" in kpis
