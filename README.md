@@ -505,6 +505,24 @@ período está ya comprometida en el presupuesto:
 Debajo se dice cuánto **sobra** o cuánto **falta** en pesos. La gracia es verlo
 al planificar, no al cerrar el ciclo, que es cuando ya no tiene arreglo.
 
+### Estado Patrimonial
+La tarjeta lista tus cuentas (activos) y cierra con **Total activos**, **Menos
+deudas** y **Patrimonio neto**. Qué mueve cada operación:
+
+| Operación | Activos | Deudas | Patrimonio neto |
+|-----------|---------|--------|-----------------|
+| Gasto desde una cuenta | baja | — | baja |
+| Gasto con tarjeta | — | sube | baja |
+| Transferencia entre tus cuentas | origen baja, destino sube | — | igual |
+| Pago a tarjeta o préstamo | baja | baja | igual |
+
+Si una transacción no se puede aplicar a los saldos, la tarjeta lo **avisa** con
+su ID y el motivo, en vez de saltársela en silencio: la cuenta no existe en la
+hoja Cuentas (el nombre se compara letra por letra, mayúsculas incluidas), el
+`Tipo` no es exactamente `Ingreso`, `Egreso` o `Transferencia`, o una
+transferencia no trae una cuenta destino reconocible. Se corrige en la hoja
+Transacciones y se refresca.
+
 ### Semáforo de Presupuesto
 | Color | Condición |
 |-------|-----------|
