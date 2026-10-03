@@ -18,7 +18,8 @@ import plotly.graph_objects as go
 import pandas as pd
 
 from database import (db, DIA_INICIO_CICLO, TIPOS_PASIVO, CATEGORIA_DEUDAS,
-                      deuda_de, pagos_a_deudas,
+                      deuda_de, pagos_a_deudas, mapa_tipos_cuenta,
+                      es_pago_de_deuda,
                       inicio_ciclo, fin_ciclo, etiqueta_ciclo, desplazar_ciclos)
 import facturas
 import notificaciones
@@ -1144,7 +1145,12 @@ def actualizar_kpis(balances, presup_data, txs_data, rango, cuentas_data=None):
             gasto_periodo = float(df_tx.loc[df_tx["Tipo"] == "Egreso", "Monto"].sum())
             # Los pagos de deuda son transferencias, pero consumen presupuesto
             # igual que un gasto: sin ellos este KPI y el semáforo no cuadran.
-            gasto_periodo += pagos_a_deudas(df_tx, cuentas_data)
+            # El mismo umbral > 0 que el semáforo y el donut: un neto negativo
+            # (una reversa tecleada en la hoja) no se descuenta en una vista
+            # sí y en las otras no.
+            pagos = pagos_a_deudas(df_tx, cuentas_data)
+            if pagos > 0:
+                gasto_periodo += pagos
             ingreso_periodo = float(df_tx.loc[df_tx["Tipo"] == "Ingreso", "Monto"].sum())
 
         df_pres = df_presup_periodo(presup_data, rango)
@@ -1731,8 +1737,9 @@ def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, selected_rows, data,
     Output("grafico-ing-vs-egr", "figure"),
     Input("store-transacciones", "data"),
     Input("store-rango-fechas", "data"),
+    Input("store-cuentas", "data"),
 )
-def actualizar_grafico_mensual(txs, rango):
+def actualizar_grafico_mensual(txs, rango, cuentas_data=None):
     fig = go.Figure()
     fig.update_layout(_layout_base("Sin datos en el período seleccionado"))
 
@@ -1748,6 +1755,13 @@ def actualizar_grafico_mensual(txs, rango):
         # que las barras cuadren con el resto del dashboard.
         df["CicloIni"] = df["Fecha"].astype(str).map(inicio_ciclo)
         df = df[df["CicloIni"].notna()]
+
+        # Los pagos de deuda cuentan como Egreso de su ciclo: el donut y el
+        # KPI ya los suman, y estas barras no pueden contar otra cosa.
+        tipos = mapa_tipos_cuenta(cuentas_data)
+        if tipos and not df.empty:
+            es_pago = df.apply(lambda tx: es_pago_de_deuda(tx, tipos), axis=1)
+            df.loc[es_pago, "Tipo"] = "Egreso"
 
         pivot = df[df["Tipo"].isin(["Ingreso", "Egreso"])].groupby(
             ["CicloIni", "Tipo"]

@@ -420,11 +420,13 @@ docker-compose down
 > **Los pagos de deuda consumen presupuesto.** Una transferencia cuyo destino
 > es una tarjeta o un préstamo hace dos cosas: **baja la deuda** de esa cuenta
 > y **cuenta como gasto en la categoría «Deudas»** del presupuesto (semáforo,
-> KPI «Presupuesto Consumido» y donut de gastos). Para que aparezca en el
-> semáforo, la categoría «Deudas» tiene que tener su línea de presupuesto en el
-> ciclo, como cualquier otra categoría. No cuentan los pagos de una deuda con
-> otra (mueven la deuda de sitio, pero del ciclo no sale dinero) ni las
-> transferencias al ahorro o a la inversión.
+> KPI «Presupuesto Consumido», donut de gastos y barra de Egresos del gráfico
+> por ciclo). Para que aparezca en el semáforo, la categoría «Deudas» tiene que
+> tener su línea de presupuesto en el ciclo, como cualquier otra categoría. No
+> cuentan los pagos de una deuda con otra (mueven la deuda de sitio, pero del
+> ciclo no sale dinero) ni las transferencias al ahorro o a la inversión, ni
+> las que `calcular_balances` deja sin abonar (origen sin registrar o destino
+> irreconocible): si el pago no baja ninguna deuda, tampoco gasta.
 
 #### Deuda de las tarjetas: del tope, no de los movimientos
 

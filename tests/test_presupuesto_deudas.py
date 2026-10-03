@@ -99,6 +99,36 @@ def test_pagar_una_deuda_con_otra_no_consume_presupuesto():
     assert fila_deudas(resultado)["Gasto_Real"] == 0.0
 
 
+def test_un_origen_sin_registrar_no_consume_presupuesto():
+    # calcular_balances descarta entera una transferencia cuyo origen no es
+    # una cuenta registrada (nunca abona el destino): si el pago no baja
+    # ninguna deuda, tampoco gasta.
+    db = DobleDB(cuentas=CUENTAS)
+    resultado = db.calcular_presupuesto_vs_real(
+        pd.DataFrame([transferencia("Visa Gold", 4000, origen="Cuenta Fantasma"),
+                      transferencia("Visa Gold", 2000, origen="")]),
+        pd.DataFrame(presupuesto_deudas()),
+    )
+    assert fila_deudas(resultado)["Gasto_Real"] == 0.0
+
+
+def test_un_espacio_en_el_tipo_no_descoordina_deuda_y_presupuesto():
+    # «Tarjeta de Crédito » con espacio final, el dato sucio típico de una
+    # celda tecleada a mano: el pago tiene que abonar la deuda Y consumir
+    # presupuesto, no una cosa sí y la otra no.
+    sucias = [dict(c, Tipo_Cuenta=c["Tipo_Cuenta"] + "  ") for c in CUENTAS]
+    pago = transferencia("Visa Gold", 4000)
+    db = DobleDB(transacciones=[pago], cuentas=sucias)
+
+    balances = db.calcular_balances()
+    assert balances["balances"]["Visa Gold"]["balance"] == 8000.0
+    assert balances["deuda_tc"] == 8000.0
+
+    resultado = db.calcular_presupuesto_vs_real(
+        db.get_transacciones(limit=None), pd.DataFrame(presupuesto_deudas()))
+    assert fila_deudas(resultado)["Gasto_Real"] == 4000.0
+
+
 def test_sin_destino_reconocible_no_se_cuenta():
     # El mismo criterio que calcular_balances: si el pago no abona ninguna
     # cuenta, tampoco consume presupuesto.
@@ -135,6 +165,33 @@ def test_el_kpi_de_gasto_incluye_el_pago_de_deuda(app_mod):
     tarjetas = app_mod.actualizar_kpis(
         BALANCES_NEUTROS, presupuesto_deudas(), txs, rango, CUENTAS)
     assert "5,000.00" in textos(tarjetas[3])
+
+
+def test_una_reversa_no_descuadra_el_kpi(app_mod):
+    # Un neto negativo (una reversa tecleada en la hoja) se ignora en el KPI,
+    # el mismo umbral > 0 que aplican el semáforo y el donut.
+    rango = app_mod.filtrar_fechas_locales("mes_actual")
+    txs = [transferencia("Visa Gold", -4000),
+           {"Fecha": dia_de_ciclo(1), "Tipo": "Egreso", "Categoria": "Hogar",
+            "Monto": 1000}]
+    tarjetas = app_mod.actualizar_kpis(
+        BALANCES_NEUTROS, presupuesto_deudas(), txs, rango, CUENTAS)
+    assert "1,000.00" in textos(tarjetas[3])
+
+
+def test_las_barras_cuentan_el_pago_como_egreso(app_mod):
+    # El donut y el KPI suman el pago; la barra de Egreso del mismo ciclo no
+    # puede contar otra cosa.
+    rango = app_mod.filtrar_fechas_locales("mes_actual")
+    txs = [transferencia("Visa Gold", 4000),
+           {"Fecha": dia_de_ciclo(1), "Tipo": "Egreso", "Categoria": "Hogar",
+            "Monto": 1000},
+           {"Fecha": dia_de_ciclo(1), "Tipo": "Ingreso", "Categoria": "Salario",
+            "Monto": 50000}]
+    figura = app_mod.actualizar_grafico_mensual(txs, rango, CUENTAS)
+    por_tipo = {t.name: sum(t.y) for t in figura.data}
+    assert por_tipo["Egreso"] == 5000.0
+    assert por_tipo["Ingreso"] == 50000.0
 
 
 def test_el_donut_pinta_los_pagos_de_deuda(app_mod):

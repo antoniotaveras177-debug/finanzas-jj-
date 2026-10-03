@@ -681,7 +681,11 @@ class GoogleSheetsDB:
                 if not nombre:
                     continue
                 balances[nombre] = {
-                    "tipo":    row["Tipo_Cuenta"],
+                    # El mismo saneado que mapa_tipos_cuenta: con un espacio
+                    # final en la celda («Tarjeta de Crédito ») la cuenta
+                    # pasaría por activo y un pago le SUBIRÍA el saldo en vez
+                    # de abonar la deuda.
+                    "tipo":    str(row.get("Tipo_Cuenta", "") or "").strip(),
                     "balance": _parse_monto(row["Balance_Inicial"]),
                     "limite":  _parse_monto(row.get("Limite_Credito", 0)),
                     "disponible_tc": _parse_monto(row.get("Disponible_Credito", 0)),
@@ -1148,29 +1152,15 @@ def _resolver_cuenta_destino(tx, balances: dict, origen: str) -> Optional[str]:
     return None
 
 
-def pagos_a_deudas(df_tx: pd.DataFrame, cuentas) -> float:
+def mapa_tipos_cuenta(cuentas) -> dict:
     """
-    Total transferido a cuentas de pasivo en `df_tx`: los pagos de deuda.
+    Mapa Nombre_Cuenta → Tipo_Cuenta, saneado (sin espacios de más).
 
-    Un pago de tarjeta o de préstamo se registra como Transferencia, que es lo
-    que hace bajar la deuda de la cuenta destino. Pero para el presupuesto ES
-    un gasto: ese dinero salió del ciclo y no vuelve. Mientras solo contaban
-    los Egresos, pagar la deuda dejaba la categoría «Deudas» del presupuesto
-    intacta, como si no se hubiera pagado nada.
-
-    No cuentan las transferencias que salen de otro pasivo (pagar una tarjeta
-    con otra): eso mueve la deuda de sitio, pero del presupuesto del ciclo no
-    sale nada. Tampoco las que no tienen un destino reconocible, que son las
-    mismas que `calcular_balances` deja sin abonar.
-
-    `cuentas` acepta el DataFrame de la hoja o la lista de dicts del store;
-    solo se miran Nombre_Cuenta y Tipo_Cuenta.
+    Acepta el DataFrame de la hoja o la lista de dicts del store; solo mira
+    Nombre_Cuenta y Tipo_Cuenta. El strip no es cosmético: el tipo llega de
+    una celda tecleada a mano, y con «Tarjeta de Crédito » (espacio final) el
+    presupuesto y los saldos clasificarían la misma cuenta al revés.
     """
-    if df_tx is None or len(df_tx) == 0:
-        return 0.0
-    if not {"Tipo", "Monto"}.issubset(df_tx.columns):
-        return 0.0
-
     if cuentas is None:
         filas = []
     elif isinstance(cuentas, pd.DataFrame):
@@ -1183,20 +1173,54 @@ def pagos_a_deudas(df_tx: pd.DataFrame, cuentas) -> float:
         nombre = str(c.get("Nombre_Cuenta", "") or "").strip()
         if nombre:
             tipos[nombre] = str(c.get("Tipo_Cuenta", "") or "").strip()
+    return tipos
+
+
+def es_pago_de_deuda(tx, tipos: dict) -> bool:
+    """
+    True si la transacción abona una deuda declarada: una Transferencia que
+    sale de una cuenta registrada que no es pasivo y entra en un pasivo.
+
+    El mismo criterio que usa `calcular_balances` para abonar la deuda: si el
+    pago no abona —origen sin registrar, que calcular_balances descarta
+    entero, o destino irreconocible—, tampoco debe consumir presupuesto. Y
+    pagar una deuda con otra no cuenta: mueve la deuda de sitio, pero del
+    ciclo no sale dinero.
+    """
+    if tx.get("Tipo") != "Transferencia":
+        return False
+    origen = str(tx.get("Cuenta_Origen", "") or "").strip()
+    if origen not in tipos or tipos[origen] in TIPOS_PASIVO:
+        return False
+    destino = _resolver_cuenta_destino(tx, tipos, origen)
+    return destino is not None and tipos[destino] in TIPOS_PASIVO
+
+
+def pagos_a_deudas(df_tx: pd.DataFrame, cuentas) -> float:
+    """
+    Total transferido a cuentas de pasivo en `df_tx`: los pagos de deuda.
+
+    Un pago de tarjeta o de préstamo se registra como Transferencia, que es lo
+    que hace bajar la deuda de la cuenta destino. Pero para el presupuesto ES
+    un gasto: ese dinero salió del ciclo y no vuelve. Mientras solo contaban
+    los Egresos, pagar la deuda dejaba la categoría «Deudas» del presupuesto
+    intacta, como si no se hubiera pagado nada.
+
+    Qué cuenta y qué no, lo decide `es_pago_de_deuda`; `cuentas` acepta lo
+    mismo que `mapa_tipos_cuenta`.
+    """
+    if df_tx is None or len(df_tx) == 0:
+        return 0.0
+    if not {"Tipo", "Monto"}.issubset(df_tx.columns):
+        return 0.0
+
+    tipos = mapa_tipos_cuenta(cuentas)
     if not tipos:
         return 0.0
 
     total = 0.0
     for _, tx in df_tx.iterrows():
-        if tx.get("Tipo") != "Transferencia":
-            continue
-        origen = str(tx.get("Cuenta_Origen", "") or "").strip()
-        if tipos.get(origen) in TIPOS_PASIVO:
-            continue
-        # El mismo criterio que usa calcular_balances para abonar la deuda:
-        # si el pago no abona, tampoco debe consumir presupuesto.
-        destino = _resolver_cuenta_destino(tx, tipos, origen)
-        if destino and tipos[destino] in TIPOS_PASIVO:
+        if es_pago_de_deuda(tx, tipos):
             total += _parse_monto(tx.get("Monto", 0))
     return float(total)
 
