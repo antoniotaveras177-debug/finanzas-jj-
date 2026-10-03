@@ -17,7 +17,8 @@ import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
 
-from database import (db, DIA_INICIO_CICLO, TIPOS_PASIVO, deuda_de,
+from database import (db, DIA_INICIO_CICLO, TIPOS_PASIVO, CATEGORIA_DEUDAS,
+                      deuda_de, pagos_a_deudas,
                       inicio_ciclo, fin_ciclo, etiqueta_ciclo, desplazar_ciclos)
 import facturas
 import notificaciones
@@ -1011,7 +1012,9 @@ def servir_layout() -> dbc.Container:
                         html.P(
                             "Al elegir Tipo: Transferencia aparece «Cuenta destino» "
                             "con tus cuentas. Elige a cuál entra el dinero y el saldo "
-                            "se actualiza solo (un pago a la TC baja la deuda).",
+                            "se actualiza solo (un pago a la TC baja la deuda). Los "
+                            "pagos a tarjetas y préstamos cuentan además como gasto "
+                            "en la categoría «Deudas» del presupuesto.",
                             className="small text-muted",
                         ),
                         html.Hr(),
@@ -1109,8 +1112,9 @@ def cargar_datos(n_intervals, n_hist, n_glob):
     Input("store-presupuesto-crudo", "data"),
     Input("store-transacciones", "data"),
     Input("store-rango-fechas", "data"),
+    Input("store-cuentas", "data"),
 )
-def actualizar_kpis(balances, presup_data, txs_data, rango):
+def actualizar_kpis(balances, presup_data, txs_data, rango, cuentas_data=None):
     balances = balances or {}
 
     # Saldos: son una foto del estado ACTUAL de las cuentas, así que no
@@ -1138,6 +1142,9 @@ def actualizar_kpis(balances, presup_data, txs_data, rango):
         df_tx = df_tx_periodo(txs_data, rango)
         if not df_tx.empty and {"Tipo", "Monto"}.issubset(df_tx.columns):
             gasto_periodo = float(df_tx.loc[df_tx["Tipo"] == "Egreso", "Monto"].sum())
+            # Los pagos de deuda son transferencias, pero consumen presupuesto
+            # igual que un gasto: sin ellos este KPI y el semáforo no cuadran.
+            gasto_periodo += pagos_a_deudas(df_tx, cuentas_data)
             ingreso_periodo = float(df_tx.loc[df_tx["Tipo"] == "Ingreso", "Monto"].sum())
 
         df_pres = df_presup_periodo(presup_data, rango)
@@ -1788,8 +1795,9 @@ def actualizar_grafico_mensual(txs, rango):
     Output("grafico-donut", "figure"),
     Input("store-transacciones", "data"),
     Input("store-rango-fechas", "data"),
+    Input("store-cuentas", "data"),
 )
-def actualizar_donut(txs, rango):
+def actualizar_donut(txs, rango, cuentas_data=None):
     fig = go.Figure()
     fig.update_layout(_layout_base("Sin egresos en el período seleccionado"))
 
@@ -1804,6 +1812,14 @@ def actualizar_donut(txs, rango):
 
         df_mes = (df[df["Tipo"] == "Egreso"]
                   .groupby("Categoria")["Monto"].sum().reset_index())
+
+        # Los pagos de deuda (transferencias a tarjetas o préstamos) son gasto
+        # del período: van en la misma categoría que usa el semáforo.
+        pagos = pagos_a_deudas(df, cuentas_data)
+        if pagos > 0:
+            fila = pd.DataFrame([{"Categoria": CATEGORIA_DEUDAS, "Monto": pagos}])
+            df_mes = (pd.concat([df_mes, fila], ignore_index=True)
+                      .groupby("Categoria", as_index=False)["Monto"].sum())
 
         if df_mes.empty:
             return fig
@@ -1838,9 +1854,10 @@ def actualizar_donut(txs, rango):
     Output("tabla-presupuesto-semaforo", "children"),
     Input("store-transacciones", "data"),
     Input("store-presupuesto-crudo", "data"),
-    Input("store-rango-fechas", "data")
+    Input("store-rango-fechas", "data"),
+    Input("store-cuentas", "data"),
 )
-def actualizar_semaforo_local(txs_data, presup_data, rango):
+def actualizar_semaforo_local(txs_data, presup_data, rango, cuentas_data=None):
     # AQUÍ ESTÁ LA CORRECCIÓN: Usar 'is None' en lugar de 'not'
     if txs_data is None or presup_data is None:
         return dbc.Alert("⏳ Descargando datos maestros desde Google Sheets...", color="info")
@@ -1851,8 +1868,10 @@ def actualizar_semaforo_local(txs_data, presup_data, rango):
         df_tx = df_tx_periodo(txs_data, rango)
         df_presup = df_presup_periodo(presup_data, rango)
 
-        # Calcular cruces
-        df_resultado = db.calcular_presupuesto_vs_real(df_tx, df_presup)
+        # Calcular cruces. Las cuentas van del store, no de la API: con ellas
+        # se reconocen los pagos de deuda, que gastan de la categoría «Deudas».
+        df_resultado = db.calcular_presupuesto_vs_real(df_tx, df_presup,
+                                                       cuentas_data or [])
         
         if df_resultado.empty:
             return dbc.Alert("📅 No hay configuración de presupuesto registrada para el período seleccionado.", color="warning")

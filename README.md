@@ -417,6 +417,15 @@ docker-compose down
 > Si prefieres una columna dedicada, añade `Cuenta_Destino` a la hoja
 > `Transacciones`: tiene prioridad sobre `Subcategoría`.
 
+> **Los pagos de deuda consumen presupuesto.** Una transferencia cuyo destino
+> es una tarjeta o un préstamo hace dos cosas: **baja la deuda** de esa cuenta
+> y **cuenta como gasto en la categoría «Deudas»** del presupuesto (semáforo,
+> KPI «Presupuesto Consumido» y donut de gastos). Para que aparezca en el
+> semáforo, la categoría «Deudas» tiene que tener su línea de presupuesto en el
+> ciclo, como cualquier otra categoría. No cuentan los pagos de una deuda con
+> otra (mueven la deuda de sitio, pero del ciclo no sale dinero) ni las
+> transferencias al ahorro o a la inversión.
+
 #### Deuda de las tarjetas: del tope, no de los movimientos
 
 Sumar los movimientos solo da la deuda exacta si **nadie se olvida de apuntar
@@ -500,6 +509,10 @@ al planificar, no al cerrar el ciclo, que es cuando ya no tiene arreglo.
 | 🟢 Verde | < 80% del presupuesto consumido |
 | 🟡 Amarillo | 80% - 99% consumido |
 | 🔴 Rojo | ≥ 100% — Presupuesto superado |
+
+El «Gastado» de cada categoría suma sus Egresos; en **«Deudas»** suma además
+los pagos de deuda (transferencias a tarjetas o préstamos), para que pagar la
+tarjeta se note en el presupuesto igual que cualquier otro gasto del ciclo.
 
 ---
 
