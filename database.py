@@ -59,6 +59,9 @@ TIPOS_AHORRO = ("Cuenta de Ahorro", "Fondo Inversión")
 # de presupuesto y el donut lo enseñan bajo esta categoría.
 CATEGORIA_DEUDAS = "Deudas"
 
+# Los únicos Tipo que entiende el cálculo de saldos.
+TIPOS_TRANSACCION = ("Ingreso", "Egreso", "Transferencia")
+
 # ─── Ciclo financiero ───────────────────────────────────────────────────────
 # El mes financiero de la pareja NO es el mes natural: los sueldos entran entre
 # el 14 y el 29, así que el ciclo va del día 14 de un mes al 13 del siguiente.
@@ -706,6 +709,17 @@ class GoogleSheetsDB:
                 if desde and str(fecha_tx)[:10] > desde:
                     datos["movido_despues"] += delta
 
+            ignoradas = []
+
+            def ignorar(tx, motivo: str) -> None:
+                ignoradas.append({
+                    "id": str(tx.get("ID_Tx", "") or ""),
+                    "fecha": str(tx.get("Fecha", "") or "")[:10],
+                    "cuenta": str(tx.get("Cuenta_Origen", "") or "").strip(),
+                    "monto": _parse_monto(tx.get("Monto", 0)),
+                    "motivo": motivo,
+                })
+
             if not df_tx.empty:
                 for _, tx in df_tx.iterrows():
                     cuenta = str(tx.get("Cuenta_Origen", "") or "").strip()
@@ -713,7 +727,17 @@ class GoogleSheetsDB:
                     monto  = _parse_monto(tx.get("Monto", 0))
                     fecha  = str(tx.get("Fecha", "") or "")
 
+                    # Una fila en blanco de la hoja no es un error de nadie.
+                    if not (cuenta or str(tipo or "").strip() or monto):
+                        continue
+                    # Lo que sigue se saltaba sin decir nada, y el saldo no se
+                    # movía sin que nadie supiera por qué. Se sigue saltando,
+                    # pero ahora queda anotado para avisar.
+                    if tipo not in TIPOS_TRANSACCION:
+                        ignorar(tx, f"Tipo «{tipo}» no reconocido")
+                        continue
                     if cuenta not in balances:
+                        ignorar(tx, f"La cuenta «{cuenta}» no existe en la hoja Cuentas")
                         continue
 
                     tipo_cuenta = balances[cuenta]["tipo"]
@@ -735,6 +759,10 @@ class GoogleSheetsDB:
                                 aplicar(destino, -monto, fecha)  # Abona la deuda
                             else:
                                 aplicar(destino, monto, fecha)
+                        else:
+                            # El dinero salió del origen y no entró en ninguna
+                            # parte: el patrimonio parecería bajar de verdad.
+                            ignorar(tx, "Transferencia sin cuenta destino reconocible")
 
             # ── Métricas agregadas ─────────────────────────────────────────
             tc = _deuda_tarjetas(balances)
@@ -770,6 +798,7 @@ class GoogleSheetsDB:
                 "total_ahorro": float(total_ahorro),
                 "disponible":   float(disponible),
                 "gasto_mes":    gasto_mes,
+                "tx_ignoradas": ignoradas,
             }
         except Exception as e:
             logger.error(f"Error al calcular balances: {e}")
@@ -777,7 +806,8 @@ class GoogleSheetsDB:
                 "balances": {}, "deuda_tc": 0, "tope_tc": 0,
                 "credito_disponible": 0, "tarjetas_deducidas": 0,
                 "tarjetas_ajustadas": 0,
-                "total_ahorro": 0, "disponible": 0, "gasto_mes": 0
+                "total_ahorro": 0, "disponible": 0, "gasto_mes": 0,
+                "tx_ignoradas": [],
             }
 
     def calcular_presupuesto_vs_real(self, df_tx_filtrado: pd.DataFrame, df_presup_filtrado: pd.DataFrame, df_cuentas=None) -> pd.DataFrame:

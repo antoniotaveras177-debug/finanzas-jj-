@@ -2089,6 +2089,34 @@ def actualizar_titulos_periodo(rango):
 
 # ── 14. Tabla patrimonial ─────────────────────────────────────────────────────
 
+def avisar_ignoradas(ignoradas):
+    """
+    Avisa de las transacciones que el cálculo de saldos no pudo aplicar.
+
+    Antes se saltaban en silencio: se registraba un gasto y el saldo no se
+    movía, sin ninguna pista de por qué. Sin ninguna, no se pinta nada.
+    """
+    if not ignoradas:
+        return None
+    muestra = ignoradas[:5]
+    resto = len(ignoradas) - len(muestra)
+    lineas = [
+        html.Li(f"{t.get('fecha') or 's/f'} · RD$ {float(t.get('monto') or 0):,.2f}"
+                f" · {t.get('motivo', '')}"
+                + (f" (ID {t['id']})" if t.get("id") else ""))
+        for t in muestra
+    ]
+    if resto > 0:
+        lineas.append(html.Li(f"… y {resto} más."))
+    n = len(ignoradas)
+    return dbc.Alert([
+        html.Strong(f"{n} transacción(es) no se aplicaron del todo a los saldos:"),
+        html.Ul(lineas, className="mb-1 small"),
+        html.Span("Corrige el nombre de la cuenta, el tipo o el destino en la hoja "
+                  "Transacciones y refresca.", className="small"),
+    ], color="warning", className="py-2")
+
+
 @app.callback(
     Output("tabla-patrimonio", "children"),
     Output("tabla-pasivos", "children"),
@@ -2100,6 +2128,7 @@ def actualizar_patrimonio(balances):
 
     activos  = []
     pasivos  = []
+    total_activos = total_deudas = 0.0
 
     for nombre, info in balances["balances"].items():
         tipo    = info.get("tipo", "")
@@ -2113,10 +2142,13 @@ def actualizar_patrimonio(balances):
             # En un pasivo el verde es deber cero, no un saldo positivo.
             color = "#27ae60" if monto < 0.005 else "#e74c3c"
             destino = pasivos
+            total_deudas += monto
         else:
             monto   = abs(balance)
             color   = "#27ae60" if balance >= 0 else "#e74c3c"
             destino = activos
+            # Con signo: una cuenta en rojo resta, no suma.
+            total_activos += balance
 
         destino.append(html.Tr([
             html.Td(nombre, className="fw-semibold"),
@@ -2135,8 +2167,31 @@ def actualizar_patrimonio(balances):
             responsive=True, striped=True, size="sm",
         )
 
+    def fila_total(texto, valor, fuerte=False):
+        color = "#27ae60" if valor >= 0 else "#e74c3c"
+        return html.Tr([
+            html.Td(texto, colSpan=2, className="fw-bold"),
+            html.Td(f"{'-' if valor < 0 else ''}RD$ {abs(valor):,.2f}",
+                    className="fw-bold", style={"color": color}),
+        ], className="table-light" if fuerte else "")
+
+    neto = total_activos - total_deudas
+    if activos:
+        activos.append(fila_total("Total activos", total_activos))
+        activos.append(fila_total("Menos deudas", -total_deudas))
+        activos.append(fila_total("Patrimonio neto", neto, fuerte=True))
+    if pasivos:
+        # Una deuda es lo que se debe: siempre se enseña en rojo, aunque sea
+        # un total, salvo que sea cero.
+        pasivos.append(html.Tr([
+            html.Td("Total deudas", colSpan=2, className="fw-bold"),
+            html.Td(f"RD$ {total_deudas:,.2f}", className="fw-bold",
+                    style={"color": "#27ae60" if total_deudas < 0.005 else "#e74c3c"}),
+        ]))
+
     return (
-        make_table(activos, "No hay activos registrados."),
+        html.Div([avisar_ignoradas(balances.get("tx_ignoradas")),
+                  make_table(activos, "No hay activos registrados.")]),
         make_table(pasivos, "No hay pasivos registrados. ¡Excelente! 🎉", "Deuda"),
     )
 
