@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 import base64
 
 import dash
-from dash import dcc, html, Input, Output, State, callback_context, no_update, dash_table
+from dash import dcc, html, Input, Output, State, ALL, callback_context, no_update, dash_table
 from dash.dash_table.Format import Format, Group, Scheme
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
@@ -27,6 +27,8 @@ import avisos
 import seguridad
 import tarjetas
 import bot_telegram
+from temas import TEMAS, TEMA_POR_DEFECTO, tema_de
+import temas
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -43,14 +45,14 @@ CATEGORIAS = {
     "Transferencia":  ["Pago TC", "Transferencia entre Cuentas", "Ahorro", "Inversión"],
 }
 
-# Colores semánticos. Son variables CSS y no hex fijos: cada tema (rosa y
-# bosque) les da su propio tono en assets/styles.css, y la página entera
-# cambia con un solo atributo en <html>.
+# Colores semánticos. Son variables CSS y no hex fijos: cada tema les da su
+# propio tono en assets/styles.css, y la página entera cambia con un solo
+# atributo en <html>. Los temas en sí están en temas.py.
 COLORES = {
     "verde":    "var(--jj-ok)",
     "amarillo": "var(--jj-warn)",
     "rojo":     "var(--jj-bad)",
-    "azul":     "var(--jj-primario)",
+    "azul":     "var(--jj-primario-texto)",
     "gris":     "var(--jj-tenue)",
     "acento":   "var(--jj-acento)",
 }
@@ -58,30 +60,6 @@ COLORES = {
 # Textos del botón principal del formulario (alta vs. edición)
 BTN_GUARDAR_TXT    = [html.I(className="fas fa-check me-2"), "Guardar transacción"]
 BTN_ACTUALIZAR_TXT = [html.I(className="fas fa-rotate me-2"), "Actualizar transacción"]
-
-# Los gráficos de Plotly no leen variables CSS: cada tema lleva aquí su
-# versión en hex de las mismas paletas.
-TEMAS = {
-    "rosa": {
-        "texto": "#3b2133", "tenue": "#8a7584", "rejilla": "#ecdcea",
-        "ingreso": "#2e9d7a", "egreso": "#e0457b",
-        "serie": ["#FE5D9F", "#F686BD", "#F4BBD3", "#b45f8a", "#D6D2D2",
-                  "#7d4e6b", "#ff9fc5", "#c9a9bd"],
-    },
-    "verde": {
-        "texto": "#eef3d6", "tenue": "#a9bb86", "rejilla": "#2a4a27",
-        "ingreso": "#b5d36b", "egreso": "#ff8a7a",
-        "serie": ["#90A955", "#ECF39E", "#4F772D", "#c5d97a", "#6f8f3f",
-                  "#dfe8b0", "#a7bf6b", "#31572C"],
-    },
-}
-TEMA_POR_DEFECTO = "rosa"
-
-
-def tema_de(nombre) -> dict:
-    return TEMAS.get(nombre or TEMA_POR_DEFECTO, TEMAS[TEMA_POR_DEFECTO])
-
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                       INICIALIZACIÓN DE LA APP                            ║
@@ -102,47 +80,25 @@ app = dash.Dash(
         {"name": "viewport",
          "content": "width=device-width, initial-scale=1.0, viewport-fit=cover"},
         {"name": "description", "content": "Gestión de finanzas en pareja - Jose & Jeanny"},
-        {"name": "theme-color", "content": "#FE5D9F"},
+        {"name": "theme-color", "content": TEMAS[TEMA_POR_DEFECTO]["barra"]},
         {"name": "apple-mobile-web-app-capable", "content": "yes"},
         {"name": "mobile-web-app-capable", "content": "yes"},
         {"name": "apple-mobile-web-app-status-bar-style", "content": "default"},
     ],
 )
 
-# El tema se aplica en <head>, antes de pintar nada: si esperara a los
-# callbacks, cada carga parpadearía con el tema rosa antes de pasar al verde.
-# Lee lo mismo que guarda dcc.Store(storage_type="local") de «store-tema».
-app.index_string = """<!DOCTYPE html>
-<html lang="es" data-tema="rosa">
-    <head>
-        {%metas%}
-        <title>{%title%}</title>
-        {%favicon%}
-        <script>
-        (function () {
-            var tema = "rosa";
-            try { tema = JSON.parse(localStorage.getItem("store-tema")) || tema; } catch (e) {}
-            if (tema !== "rosa" && tema !== "verde") { tema = "rosa"; }
-            var raiz = document.documentElement;
-            raiz.setAttribute("data-tema", tema);
-            raiz.setAttribute("data-bs-theme", tema === "verde" ? "dark" : "light");
-            try {
-                var vista = localStorage.getItem("jj-vista");
-                if (vista) { raiz.setAttribute("data-vista", vista); }
-            } catch (e) {}
-        })();
-        </script>
-        {%css%}
-    </head>
-    <body>
-        {%app_entry%}
-        <footer>
-            {%config%}
-            {%scripts%}
-            {%renderer%}
-        </footer>
-    </body>
-</html>"""
+# El tema guardado se aplica en <head>, antes de pintar nada: ver
+# temas.script_cabecera().
+app.index_string = (
+    '<!DOCTYPE html>\n'
+    f'<html lang="es" data-tema="{TEMA_POR_DEFECTO}">\n'
+    "<head>\n{%metas%}\n<title>{%title%}</title>\n{%favicon%}\n"
+    + temas.script_cabecera() +
+    "\n{%css%}\n</head>\n"
+    "<body>\n{%app_entry%}\n"
+    "<footer>\n{%config%}\n{%scripts%}\n{%renderer%}\n</footer>\n"
+    "</body>\n</html>"
+)
 
 server = app.server  # Flask server para despliegue
 
@@ -552,7 +508,7 @@ def crear_barra_superior(usuario: str = "") -> html.Header:
             ], className="saludo"),
         ], className="barra-izq"),
         html.Div([
-            boton_icono("btn-tema", "fa-palette", "Cambiar tema"),
+            boton_icono("btn-tema", "fa-palette", "Elegir tema"),
             boton_icono("btn-refresh-global", "fa-rotate", "Actualizar todo"),
             # Un enlace normal, no un callback: cerrar sesión lo resuelve
             # Flask borrando la cookie.
@@ -839,7 +795,7 @@ def crear_tabla_historial() -> html.Section:
                 {"if": {"filter_query": '{Tipo} = "Egreso"', "column_id": "Monto"},
                  "color": "var(--jj-bad)"},
                 {"if": {"filter_query": '{Tipo} = "Transferencia"', "column_id": "Monto"},
-                 "color": "var(--jj-primario)"},
+                 "color": "var(--jj-primario-texto)"},
                 {"if": {"state": "selected"},
                  "backgroundColor": "var(--jj-seleccion)",
                  "border": "none", "borderBottom": "1px solid var(--jj-borde)"},
@@ -996,21 +952,39 @@ def crear_formulario_presupuesto() -> html.Section:
     ], icono="fa-sliders", id_="config-presupuesto")
 
 
-def crear_selector_tema() -> html.Section:
-    """Las dos paletas, para elegir con el dedo. Se recuerda en el aparato."""
-    def muestra(id_, nombre, colores):
+def crear_hoja_temas() -> dbc.Offcanvas:
+    """
+    El selector de tema: una hoja que sube desde abajo, con una muestra de
+    cada paleta. Tocar una la aplica al momento (se puede ir probando) y se
+    recuerda en este aparato. Las opciones salen de temas.TEMAS.
+    """
+    def opcion(clave, tema):
         return html.Button([
-            html.Div([html.Span(style={"background": c}) for c in colores],
+            html.Div([html.Span(style={"background": c}) for c in tema["muestras"]],
                      className="tema-muestras"),
-            html.Span(nombre, className="tema-nombre"),
-        ], id=id_, type="button", n_clicks=0, className=f"tema-opcion {id_}")
+            html.Div([
+                html.Span(tema["nombre"], className="tema-nombre"),
+                html.Span("Oscuro" if tema["oscuro"] else "Claro", className="tema-modo"),
+            ], className="tema-pie"),
+        ], id={"type": "tema-opcion", "index": clave}, type="button",
+            n_clicks=0, className="tema-opcion", title=f"Tema {tema['nombre']}")
 
-    return tarjeta("Apariencia", html.Div([
-        muestra("btn-tema-rosa", "Rosa",
-                ["#D6D2D2", "#F1E4F3", "#F4BBD3", "#F686BD", "#FE5D9F"]),
-        muestra("btn-tema-verde", "Bosque",
-                ["#132A13", "#31572C", "#4F772D", "#90A955", "#ECF39E"]),
-    ], className="tema-selector"), icono="fa-palette")
+    return dbc.Offcanvas(
+        html.Div([opcion(clave, tema) for clave, tema in TEMAS.items()],
+                 className="tema-selector"),
+        id="hoja-temas", title="Elige el tema", placement="bottom",
+        is_open=False, className="hoja-temas",
+    )
+
+
+def crear_apariencia() -> html.Section:
+    return tarjeta("Apariencia", [
+        html.P("El tema se guarda en este aparato: cada uno puede tener el suyo.",
+               className="tenue mb-3"),
+        dbc.Button([html.I(className="fas fa-palette me-2"), "Elegir tema"],
+                   id="btn-abrir-temas", color="primary", outline=True,
+                   n_clicks=0, className="w-100"),
+    ], icono="fa-palette")
 
 
 def crear_vista_plan() -> html.Div:
@@ -1019,7 +993,7 @@ def crear_vista_plan() -> html.Div:
                  html.Span(id="periodo-semaforo", className="tenue")],
                 html.Div(id="tabla-presupuesto-semaforo"), icono="fa-traffic-light"),
         crear_formulario_presupuesto(),
-        crear_selector_tema(),
+        crear_apariencia(),
     ], id="vista-plan", className="vista vista-estrecha")
 
 
@@ -1099,6 +1073,7 @@ def servir_layout() -> html.Div:
         ], className="contenido"),
 
         crear_barra_pestanas(),
+        crear_hoja_temas(),
 
         # Modal de confirmación de eliminación
         dbc.Modal([
@@ -1907,7 +1882,11 @@ def actualizar_donut(txs, rango, cuentas_data=None, tema=None):
             labels=df_mes["Categoria"],
             values=df_mes["Monto"],
             hole=0.55,
-            marker=dict(colors=paleta["serie"]),
+            # La serie se repite en ciclo: con más categorías que colores,
+            # Plotly pintaría las sobrantes con su paleta por defecto, ajena
+            # al tema.
+            marker=dict(colors=[paleta["serie"][i % len(paleta["serie"])]
+                                for i in range(len(df_mes))]),
             textinfo="percent",
             sort=True,
             hovertemplate="<b>%{label}</b><br>RD$ %{value:,.2f}<br>%{percent}<extra></extra>",
@@ -2742,32 +2721,24 @@ def quitar_cuenta(n_quitar, n_cancelar, n_confirmar, nombre, pendiente, txs, n_i
     return (False, no_update, None) + nada
 
 
-# ── 18. Tema (rosa / bosque), recordado en el navegador ──────────────────────
+# ── 18. Tema, recordado en el navegador ──────────────────────────────────────
 # En el navegador y no en el servidor: cambiar de tema es instantáneo y la
 # elección se guarda en localStorage (dcc.Store con storage_type="local").
+# La función vive en temas.py, junto a los temas.
 
 app.clientside_callback(
-    """
-    function (nToggle, nRosa, nVerde, actual) {
-        var tema = (actual === "verde") ? "verde" : "rosa";
-        var disparo = (dash_clientside.callback_context.triggered[0] || {}).prop_id || "";
-        if (disparo.indexOf("btn-tema-rosa") === 0) { tema = "rosa"; }
-        else if (disparo.indexOf("btn-tema-verde") === 0) { tema = "verde"; }
-        else if (disparo.indexOf("btn-tema.") === 0 && nToggle) {
-            tema = (tema === "rosa") ? "verde" : "rosa";
-        }
-        var raiz = document.documentElement;
-        raiz.setAttribute("data-tema", tema);
-        raiz.setAttribute("data-bs-theme", tema === "verde" ? "dark" : "light");
-        var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) { meta.setAttribute("content", tema === "verde" ? "#132A13" : "#FE5D9F"); }
-        return tema;
-    }
-    """,
-    Output("store-tema", "data"),
+    """function (a, b) { return true; }""",
+    Output("hoja-temas", "is_open"),
     Input("btn-tema", "n_clicks"),
-    Input("btn-tema-rosa", "n_clicks"),
-    Input("btn-tema-verde", "n_clicks"),
+    Input("btn-abrir-temas", "n_clicks"),
+    prevent_initial_call=True,
+)
+
+app.clientside_callback(
+    temas.CAMBIAR_TEMA_JS,
+    Output("store-tema", "data"),
+    Output({"type": "tema-opcion", "index": ALL}, "className"),
+    Input({"type": "tema-opcion", "index": ALL}, "n_clicks"),
     State("store-tema", "data"),
 )
 
