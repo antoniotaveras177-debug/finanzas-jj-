@@ -414,7 +414,7 @@ def test_deber_cero_no_se_pinta_de_rojo(llamar):
     pasivos = json.dumps(r["tabla-pasivos"]["children"])
 
     assert "RD$ 0.00" in pasivos
-    assert "#e74c3c" not in pasivos, "no debe nada: no hay nada en rojo"
+    assert "--jj-bad" not in pasivos, "no debe nada: no hay nada en rojo"
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗

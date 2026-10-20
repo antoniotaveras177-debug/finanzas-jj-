@@ -16,6 +16,8 @@ finanzas_pareja/
 ├── facturas.py               # Lectura de facturas (Claude · Gemini de respaldo)
 ├── notificaciones.py         # Alerta diaria por correo
 ├── avisos.py                 # Avisos inmediatos por Telegram
+├── tarjetas.py               # Calendario de las tarjetas (corte, fecha límite, avisos)
+├── bot_telegram.py           # Registrar gastos y consultar tarjetas desde Telegram
 ├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
 │
 ├── tests/                    # Pruebas automáticas (pytest)
@@ -27,9 +29,9 @@ finanzas_pareja/
 ├── .gitignore                # Archivos excluidos de Git
 │
 ├── assets/
-│   ├── styles.css            # Estilos personalizados (Nunito, KPIs, responsive)
+│   ├── styles.css            # Interfaz móvil y los dos temas (rosa y bosque)
 │   ├── sesion.js             # Lleva al acceso si la sesión caduca con la página abierta
-│   └── navbar.js             # Encoge la cinta superior al bajar, en el móvil
+│   └── app.js                # Cambia de vista (pestañas) sin ir al servidor
 │
 └── credentials/              # ← NUNCA subir a Git
     └── service_account.json  # Credenciales de Google Cloud Service Account
@@ -107,6 +109,9 @@ python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 | `SECRETO_VALIDACION` | Firma los enlaces de validación (por defecto, `SMTP_PASSWORD`) |
 | `TELEGRAM_BOT_TOKEN` | Token del bot, de [@BotFather](https://t.me/BotFather) |
 | `TELEGRAM_CHAT_ID` | ID del grupo (negativo, p. ej. `-1001234567890`) |
+| `TELEGRAM_WEBHOOK_SECRET` | Protege `/telegram/webhook`. Sin él, registrar gastos por Telegram queda deshabilitado |
+| `TELEGRAM_USUARIOS` | `123456:Jose,789012:Jeanny`: a nombre de quién se registra cada mensaje |
+| `TELEGRAM_CUENTA_DEFECTO` | *(opcional)* Cuenta que se usa si el mensaje no nombra ninguna |
 
 ### Mantener el servicio despierto
 
@@ -165,6 +170,116 @@ grupo de Telegram con Jose y Jeanny.
 Los avisos se envían **en segundo plano y nunca lanzan excepción**: si Telegram
 está caído o mal configurado, la transacción se guarda igual. El dato
 financiero importa, el aviso no.
+
+### La interfaz: una app de móvil
+
+La página se maneja como una app: barra arriba con el saludo, el tema,
+«Actualizar todo» y salir, y **cinco pestañas abajo**, al alcance del pulgar
+(en el ordenador pasan a un riel a la izquierda):
+
+| Pestaña | Qué hay |
+|---------|---------|
+| **Inicio** | Patrimonio neto en grande, avisos de las tarjetas, período, KPIs, validación diaria y gráficos |
+| **Movimientos** | Historial con buscador, filtros y editar / eliminar |
+| **Registrar** (botón central) | Monto grande primero, tipo, categoría, cuenta, factura escaneada |
+| **Cuentas** | Tarjetas de crédito dibujadas con su deuda y estado, gestión de cuentas y patrimonio |
+| **Plan** | Semáforo del presupuesto con barras, ajustar presupuesto y apariencia |
+
+Cambiar de pestaña no va al servidor (lo hace `assets/app.js`), y la última
+pestaña abierta se recuerda.
+
+#### Dos temas, recordados en cada aparato
+
+| Tema | Paleta | Estilo |
+|------|--------|--------|
+| **Rosa** | `D6D2D2` · `F1E4F3` · `F4BBD3` · `F686BD` · `FE5D9F` | Claro |
+| **Bosque** | `132A13` · `31572C` · `4F772D` · `90A955` · `ECF39E` | Oscuro |
+
+Se cambia con el botón de la paleta (arriba) o en **Plan → Apariencia**. La
+elección se guarda en el navegador (`localStorage`), así que al volver a
+entrar sale el mismo tema, sin parpadeo: se aplica en el `<head>` antes de
+pintar. Es por aparato: Jose puede tener el bosque en su móvil y Jeanny el
+rosa en el suyo.
+
+Todos los colores son variables CSS (`--jj-*`) definidas una sola vez por tema
+en `assets/styles.css`; los gráficos de Plotly usan los mismos tonos desde
+`TEMAS` en `app.py`.
+
+### Cuentas y tarjetas desde la app
+
+En **Cuentas → Gestionar**, sin abrir la hoja de cálculo:
+
+| Acción | Qué hace en la hoja `Cuentas_y_Tarjetas` |
+|--------|------------------------------------------|
+| **Actualizar tarjeta** | Límite, disponible de hoy, día de corte y día límite de pago. El disponible se guarda con la fecha de hoy (`Disponible_Actualizado`) solo si cambió |
+| **Ya la pagué** | Marca el estado de cuenta como pagado (`Pago_Confirmado`) y para los recordatorios hasta el próximo corte |
+| **Actualizar patrimonio** | Escribes el saldo real de una cuenta (o lo que debes de un préstamo) y se ajusta el `Balance_Inicial` lo justo para cuadrar. Los movimientos no se tocan |
+| **Agregar cuenta o tarjeta** | Fila nueva. En una tarjeta con límite, la deuda sale del banco (`límite − disponible`) |
+| **Quitar** | Borra la fila, avisando antes de cuántos movimientos dejarán de sumar |
+
+Las columnas nuevas (`Dia_Corte`, `Dia_Limite_Pago`, `Pago_Confirmado`) se
+añaden solas a la hoja al arrancar, como las demás.
+
+### Avisos de las tarjetas por Telegram
+
+Con el **día de corte** y el **día límite de pago** puestos, la app avisa al
+grupo:
+
+| Cuándo | Aviso |
+|--------|-------|
+| 2 días antes del corte | ✂️ «TC Qik corta en 2 días. Deuda actual…» |
+| Cada día después del corte, mientras no esté pagada | ⏰ «Pago pendiente, faltan N días. Al corte… Falta…» |
+| El día de la fecha límite | ⏰ «¡vence hoy!» |
+| El día siguiente, si no se pagó | 🚨 una sola vez |
+
+**¿Cuándo está pagada?** Cuando lo transferido a la tarjeta después del corte
+cubre lo que se debía al cortar (un pago parcial sigue recordando lo que
+falta), o cuando alguien la marca: «Ya la pagué» en la app o `/pagada TC Qik`
+en Telegram. Lo que se debía al cortar se reconstruye desde la deuda de hoy
+deshaciendo lo movido después del corte.
+
+Lo dispara un cron diario, con el mismo `TOKEN_TAREAS` que la alerta diaria:
+
+```
+https://TU-APP.onrender.com/tareas/alertas-tarjetas?token=TU_TOKEN
+```
+
+Un solo mensaje por día con todas las tarjetas; si el cron llama dos veces el
+mismo día, la segunda no repite (`&forzar=1` lo fuerza, `&fecha=2026-10-10`
+simula otro día para probar). Si ese día no toca nada, no se escribe.
+
+### Registrar gastos desde Telegram
+
+```
+/gasto 450 super con TC Qik        → Egreso 450 · Alimentación · TC Qik
+450 gasolina                       → igual, sin el comando
+/ingreso 25000 salario Banreservas
+/tarjetas                          → deuda, corte y fecha límite de cada una
+/pagada TC Qik                     → estado de cuenta pagado
+/cuentas                           → nombres de tus cuentas
+```
+
+El monto va primero; la categoría se reconoce por su nombre o por palabras de
+siempre («super», «gasolina», «farmacia», «luz»…; si no, «Extras»); la cuenta,
+por su nombre en cualquier parte del mensaje (o `TELEGRAM_CUENTA_DEFECTO`). Lo
+que sobra es el detalle. El bot contesta con lo que guardó.
+
+#### Cómo activarlo
+
+1. Define `TELEGRAM_WEBHOOK_SECRET` (cadena larga: letras, números, `_` y `-`)
+   y `TELEGRAM_USUARIOS` con el ID de Telegram de cada uno (te lo dice
+   [@userinfobot](https://t.me/userinfobot)).
+2. Registra el webhook una vez, abriendo en el navegador:
+   ```
+   https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://TU-APP.onrender.com/telegram/webhook&secret_token=<SECRETO>
+   ```
+3. Para escribir **sin** `/gasto` dentro del grupo, desactiva el *privacy mode*
+   del bot en @BotFather (`/setprivacy` → Disable). Con él activado, en el
+   grupo solo llegan los comandos; por privado llega todo.
+
+**Quién puede usarlo:** el grupo de `TELEGRAM_CHAT_ID` y, por privado, solo
+las personas de `TELEGRAM_USUARIOS`. A un desconocido por privado ni se le
+contesta. Un gasto registrado por privado se avisa también al grupo.
 
 ### Alerta diaria para validar los gastos
 
@@ -643,7 +758,7 @@ Y lo de siempre:
 - ✅ Manejo de excepciones en todas las operaciones de BD
 - ✅ Reconexión automática a Google Sheets si la sesión expira
 
-### Las tres rutas que siguen abiertas
+### Las rutas que siguen abiertas
 
 No pueden exigir cookie, así que cada una se defiende por su cuenta:
 
@@ -652,6 +767,8 @@ No pueden exigir cookie, así que cada una se defiende por su cuenta:
 | `/salud` | El latido que mantiene despierto el servicio | No dice nada que no sepa ya quien conozca la URL |
 | `/validar` | El botón «Sí, está completo» del correo | Firma HMAC en el enlace (`SECRETO_VALIDACION`) |
 | `/tareas/alerta-diaria` | El cron que manda el correo cada mañana | `TOKEN_TAREAS`; sin token configurado queda deshabilitada |
+| `/tareas/alertas-tarjetas` | El cron de los avisos de las tarjetas | `TOKEN_TAREAS`; sin token configurado queda deshabilitada |
+| `/telegram/webhook` | Los mensajes que recibe el bot | Cabecera `X-Telegram-Bot-Api-Secret-Token` (`TELEGRAM_WEBHOOK_SECRET`); sin secreto queda deshabilitada |
 
 Hay una prueba que recorre el mapa de rutas de Flask y falla si aparece una
 ruta nueva sin protección, para que esta lista no se quede desactualizada.
@@ -691,7 +808,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**285 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**383 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -704,7 +821,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 285 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 383 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al

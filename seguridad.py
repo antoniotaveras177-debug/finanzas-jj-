@@ -128,6 +128,8 @@ RUTAS_LIBRES = frozenset({
     "/salud",                 # latido del alojamiento; no expone datos
     "/validar",               # enlace del correo, firmado con HMAC
     "/tareas/alerta-diaria",  # cron externo, protegido con TOKEN_TAREAS
+    "/tareas/alertas-tarjetas",  # cron externo, protegido con TOKEN_TAREAS
+    "/telegram/webhook",      # lo llama Telegram; TELEGRAM_WEBHOOK_SECRET
     "/_favicon.ico",          # el icono de la pestaña en la página de acceso
 })
 
