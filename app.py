@@ -1,5 +1,7 @@
 """
-app.py - Aplicación principal Dash para Finanzas en Pareja: Jose & Jeanny
+app.py - Aplicación principal Dash para Finanzas en Pareja.
+Lo que cambia de un cliente a otro (nombre, moneda, categorías,
+quiénes registran gastos) se lee de marca.py.
 Backend: Flask + Dash | UI: Dash Bootstrap Components (tema FLATLY)
 Gráficos: Plotly | Base de datos: Google Sheets via gspread
 """
@@ -23,21 +25,20 @@ import facturas
 import notificaciones
 import avisos
 import seguridad
+import marca
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
 
 # ─── Constantes de UI ────────────────────────────────────────────────────────
-RESPONSABLES   = ["Jose", "Jeanny"]
+# Quiénes registran gastos. Sale de USUARIOS_APP, no de una lista fija: si
+# ofreciera nombres distintos a los de quienes entran, cada transacción
+# quedaría atribuida a alguien que no existe.
+RESPONSABLES   = marca.responsables()
 TIPOS          = ["Ingreso", "Egreso", "Transferencia"]
 TIPOS_CUENTA   = ["Cuenta de Ahorro", "Tarjeta de Crédito", "Préstamo", "Fondo Inversión"]
 
-CATEGORIAS = {
-    "Ingreso":        ["Salario", "Freelance", "Inversiones", "Otros Ingresos"],
-    "Egreso":         ["Hogar", "Alimentación", "Transporte", "Salud","Diezmo",
-                       "Entretenimiento", "Deudas", "Ahorros", "Extras","Higiene Personal"],
-    "Transferencia":  ["Pago TC", "Transferencia entre Cuentas", "Ahorro", "Inversión"],
-}
+CATEGORIAS = marca.CATEGORIAS
 
 COLORES = {
     "verde":    "#2ecc71",
@@ -70,10 +71,11 @@ app = dash.Dash(
         "https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap",
     ],
     suppress_callback_exceptions=True,
-    title="💰 Finanzas JJ",
+    title=f"💰 {marca.NOMBRE_APP}",
     meta_tags=[
         {"name": "viewport", "content": "width=device-width, initial-scale=1.0"},
-        {"name": "description", "content": "Gestión de finanzas en pareja - Jose & Jeanny"},
+        {"name": "description",
+         "content": f"Gestión de finanzas en pareja — {marca.NOMBRE_APP}"},
     ],
 )
 
@@ -181,7 +183,7 @@ def _pagina_validacion(titulo: str, mensaje: str, color: str) -> str:
     destino = notificaciones.APP_URL or "/"
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{titulo} — Finanzas JJ</title></head>
+<title>{titulo} — {marca.NOMBRE_APP}</title></head>
 <body style="margin:0;font-family:'Nunito','Segoe UI',system-ui,sans-serif;
              background:#f4f6f8;display:flex;align-items:center;
              justify-content:center;min-height:100vh;padding:16px;">
@@ -192,7 +194,7 @@ def _pagina_validacion(titulo: str, mensaje: str, color: str) -> str:
     <p style="color:#2c3e50;font-size:16px;line-height:1.5;">{mensaje}</p>
     <a href="{destino}" style="display:inline-block;margin-top:16px;padding:12px 24px;
        background:#2c3e50;color:#fff;text-decoration:none;border-radius:8px;
-       font-weight:700;">Ir a Finanzas JJ</a>
+       font-weight:700;">Ir a {marca.NOMBRE_APP}</a>
   </div></body></html>"""
 
 
@@ -424,7 +426,7 @@ def crear_navbar(usuario: str = "") -> dbc.Navbar:
                 html.I(className="fas fa-wallet me-2"),
                 # En un <span> y no suelto: encogida, la hoja de estilos
                 # esconde el nombre y deja solo el icono.
-                html.Span("Finanzas JJ", className="marca-texto"),
+                html.Span(marca.NOMBRE_APP, className="marca-texto"),
             ], className="fw-bold fs-4"),
             # Solo se ve en móvil y con la cinta encogida (lo gobierna
             # assets/navbar.js); devuelve la cinta a su tamaño normal.
@@ -620,9 +622,9 @@ def crear_formulario(usuario: str = "") -> dbc.Card:
 
                 # Fila 4: Monto y Detalle
                 dbc.Col([
-                    dbc.Label("💵 Monto (RD$)", html_for="inp-monto"),
+                    dbc.Label(f"💵 Monto ({marca.MONEDA})", html_for="inp-monto"),
                     dbc.InputGroup([
-                        dbc.InputGroupText("$"),
+                        dbc.InputGroupText(marca.MONEDA_SIMBOLO),
                         dbc.Input(
                             id="inp-monto", type="number",
                             placeholder="0.00", min=0, step=0.01,
@@ -727,7 +729,7 @@ def crear_tabla_historial() -> dbc.Card:
                     # numeric + format: si el monto se guarda como texto con
                     # separador de miles, la columna se ordena alfabéticamente
                     # ("9.00" quedaría por encima de "1,000.00").
-                    {"name": "Monto (RD$)",  "id": "Monto",        "deletable": False,
+                    {"name": f"Monto ({marca.MONEDA})",  "id": "Monto",   "deletable": False,
                      "type": "numeric",
                      "format": Format(group=Group.yes, precision=2, scheme=Scheme.fixed)},
                 ],
@@ -874,7 +876,7 @@ def crear_formulario_presupuesto() -> dbc.Card:
                     ),
                 ], xs=12, md=4),
                 dbc.Col([
-                    dbc.Label("Presupuesto Asignado (RD$)", html_for="inp-pres-monto"),
+                    dbc.Label(f"Presupuesto Asignado ({marca.MONEDA})", html_for="inp-pres-monto"),
                     dbc.Input(id="inp-pres-monto", type="number", min=0, step=0.01, placeholder="0.00", className="mb-3"),
                 ], xs=12, md=4),
                 dbc.Col([
@@ -900,9 +902,9 @@ def generar_filas_presupuesto(df_presupuesto: pd.DataFrame) -> list:
     filas = []
     for _, row in df_presupuesto.iterrows():
         cat = row.get("Categoria", "")
-        presup = f"RD$ {row.get('Presupuesto_Asignado', 0):,.2f}"
-        gasto = f"RD$ {row.get('Gasto_Real', 0):,.2f}"
-        diff = f"RD$ {row.get('Diferencia', 0):,.2f}"
+        presup = marca.moneda(row.get("Presupuesto_Asignado", 0))
+        gasto = marca.moneda(row.get("Gasto_Real", 0))
+        diff = marca.moneda(row.get("Diferencia", 0))
         
         # Nuevos campos de porcentaje
         tope = f"{row.get('Porcentaje_Tope', 0):.1f}%"
@@ -1032,7 +1034,7 @@ def servir_layout() -> dbc.Container:
             html.P(
                 [
                     html.I(className="fas fa-heart text-danger me-1"),
-                    f" Finanzas JJ — Jose & Jeanny © {datetime.now().year}"
+                    f" {marca.ETIQUETA_PIE} © {datetime.now().year}"
                 ],
                 className="text-center text-muted small",
             ),
@@ -1133,7 +1135,7 @@ def actualizar_kpis(balances, presup_data, txs_data, rango):
                     if ingreso_periodo > 0 else 0)
     margen = ingreso_periodo - total_presup
 
-    def fmt(v): return f"RD$ {v:,.2f}"
+    fmt = marca.moneda
 
     if ingreso_periodo <= 0:
         sub_ingresos = f"{etiqueta} · sin ingresos registrados"
@@ -1396,7 +1398,7 @@ def leer_factura(contenido, nombre, tipo):
     resumen = []
     if d["comercio"]:     resumen.append(("Comercio", d["comercio"]))
     if d["fecha"]:        resumen.append(("Fecha", d["fecha"]))
-    if d["total"]:        resumen.append(("Total", f"RD$ {d['total']:,.2f}"))
+    if d["total"]:        resumen.append(("Total", marca.moneda(d["total"])))
     if d["categoria"]:    resumen.append(("Categoría", d["categoria"]))
     if d["subcategoria"]: resumen.append(("Subcategoría", d["subcategoria"]))
 
@@ -1653,7 +1655,7 @@ def actualizar_grafico_mensual(txs, rango):
         layout = _layout_base()
         layout["xaxis"] = dict(layout["xaxis"], title="Ciclo",
                                categoryorder="array", categoryarray=orden_meses)
-        layout["yaxis"] = dict(layout["yaxis"], title="Monto (RD$)")
+        layout["yaxis"] = dict(layout["yaxis"], title=f"Monto ({marca.MONEDA})")
         fig.update_layout(
             **layout,
             barmode="group",
@@ -1697,7 +1699,8 @@ def actualizar_donut(txs, rango):
             hole=0.55,
             marker=dict(colors=PLOTLY_COLORS),
             textinfo="label+percent",
-            hovertemplate="<b>%{label}</b><br>RD$ %{value:,.2f}<br>%{percent}<extra></extra>",
+            hovertemplate=("<b>%{label}</b><br>" + marca.MONEDA +
+                           " %{value:,.2f}<br>%{percent}<extra></extra>"),
         ))
         fig.update_layout(
             **_layout_base(),
@@ -1860,7 +1863,7 @@ def mostrar_resumen_validacion(txs_data, validaciones):
             html.Td(r.get("Responsable", "")),
             html.Td(r.get("Categoria", "")),
             html.Td(r.get("Detalle", "") or "—", className="text-muted small"),
-            html.Td(f"RD$ {float(r.get('Monto', 0)):,.2f}",
+            html.Td(marca.moneda(r.get("Monto", 0)),
                     className="text-end fw-bold",
                     style={"color": "#e74c3c" if r.get("Tipo") == "Egreso" else "#27ae60"}),
         ])
@@ -1875,8 +1878,8 @@ def mostrar_resumen_validacion(txs_data, validaciones):
         ], responsive=True, striped=True, size="sm", className="mb-2"),
         html.Div([
             html.Span(f"{len(df)} movimiento(s)  ·  ", className="text-muted small"),
-            html.Strong(f"Egresos: RD$ {egresos:,.2f}", className="text-danger me-3"),
-            html.Strong(f"Ingresos: RD$ {ingresos:,.2f}", className="text-success"),
+            html.Strong(f"Egresos: {marca.moneda(egresos)}", className="text-danger me-3"),
+            html.Strong(f"Ingresos: {marca.moneda(ingresos)}", className="text-success"),
         ]),
         pie,
     ]), ocultar
@@ -1958,7 +1961,7 @@ def actualizar_patrimonio(balances):
             html.Td(nombre, className="fw-semibold"),
             html.Td(tipo, className="text-muted small"),
             html.Td(
-                f"RD$ {abs(balance):,.2f}",
+                marca.moneda(abs(balance)),
                 style={"color": "#27ae60" if balance >= 0 else "#e74c3c"}
             ),
         ])
@@ -2007,7 +2010,8 @@ def guardar_presupuesto(n_clicks, cat, monto, porc, n_intervals):
     exito = db.upsert_presupuesto(mes_actual, cat, float(monto), porc)
     if exito:
         # Aquí sumamos 1 a n_intervals para forzar la recarga global de tablas y gráficos
-        return True, f"Presupuesto de {cat} actualizado a RD${monto} (Tope: {porc}%).", "success", n_intervals + 1
+        return True, (f"Presupuesto de {cat} actualizado a "
+                      f"{marca.moneda(monto)} (Tope: {porc}%)."), "success", n_intervals + 1
     
     return True, "Error al guardar el presupuesto en la base de datos.", "danger", no_update
 # ╔═══════════════════════════════════════════════════════════════════════════╗

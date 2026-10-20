@@ -17,6 +17,8 @@ finanzas_pareja/
 ├── notificaciones.py         # Alerta diaria por correo
 ├── avisos.py                 # Avisos inmediatos por Telegram
 ├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
+├── marca.py                  # Lo que cambia de un cliente a otro
+├── aprovisionar.py           # Alta automática de un cliente nuevo
 │
 ├── tests/                    # Pruebas automáticas (pytest)
 ├── .github/workflows/        # CI: se ejecutan en cada push y pull request
@@ -33,6 +35,36 @@ finanzas_pareja/
 │
 └── credentials/              # ← NUNCA subir a Git
     └── service_account.json  # Credenciales de Google Cloud Service Account
+```
+
+---
+
+## 👥 Entregar la app a otra pareja
+
+La app se personaliza por variables de entorno: el nombre, la moneda, las
+categorías y quién registra gastos salen de `marca.py`, no del código. Un
+despliegue es un cliente.
+
+Para dar de alta uno nuevo, con su hoja de datos, sus contraseñas y su segundo
+factor:
+
+```bash
+python aprovisionar.py --ficha-ejemplo > clientes/perez.json
+# rellenar la ficha
+python aprovisionar.py --ficha clientes/perez.json --simular   # ensayo en seco
+python aprovisionar.py --ficha clientes/perez.json             # de verdad
+```
+
+El recorrido completo —qué pedirle a la pareja, qué preparar una sola vez y
+qué hacer en la entrega— está en
+**[docs/ENTREGAR-A-UN-CLIENTE.md](docs/ENTREGAR-A-UN-CLIENTE.md)**.
+
+Para generar solo credenciales, sin dar de alta nada:
+
+```bash
+python seguridad.py --usuarios "Ana,Luis"          # listo para pegar en el entorno
+python seguridad.py --usuarios "Ana,Luis" --json   # para consumirlo desde otro script
+python seguridad.py                                # el asistente que pregunta
 ```
 
 ---

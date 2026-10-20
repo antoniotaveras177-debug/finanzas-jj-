@@ -24,6 +24,8 @@ from datetime import date, timedelta
 from email.message import EmailMessage
 from email.utils import formataddr
 
+import marca
+
 logger = logging.getLogger(__name__)
 
 # ─── Configuración (todo por entorno) ────────────────────────────────────────
@@ -34,7 +36,7 @@ SMTP_USER = os.environ.get("SMTP_USER", "").strip()
 # ("abcd efgh ijkl mnop"); pegadas tal cual, el login falla. Se quitan los
 # espacios: ninguna clave SMTP legítima los lleva dentro.
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "").strip().replace(" ", "")
-REMITENTE_NOMBRE = os.environ.get("REMITENTE_NOMBRE", "Finanzas JJ")
+REMITENTE_NOMBRE = os.environ.get("REMITENTE_NOMBRE", marca.NOMBRE_APP)
 
 # Muchos alojamientos (Render entre ellos) bloquean los puertos SMTP salientes
 # y la conexión falla con "Network is unreachable". Con BREVO_API_KEY el envío
@@ -262,7 +264,7 @@ def cuerpo_html(resumen: dict, responsable: str) -> str:
 <html lang="es"><body style="margin:0;padding:0;background:#f4f6f8;">
 <div style="max-width:640px;margin:0 auto;padding:24px;font-family:'Nunito',
      'Segoe UI',system-ui,sans-serif;color:{c['azul']};">
-  <h2 style="margin:0 0 4px;">💰 Finanzas JJ</h2>
+  <h2 style="margin:0 0 4px;">💰 {marca.NOMBRE_APP}</h2>
   <p style="margin:0 0 20px;color:{c['gris']};font-size:14px;">
     Hola {responsable}, esto es lo que quedó registrado el
     <strong>{_fecha_larga(resumen['fecha'])}</strong>.</p>
@@ -412,7 +414,7 @@ def avisar_validacion(fecha: str, responsable: str, estado: str,
     <a href="{APP_URL}" style="display:inline-block;margin-top:8px;
        padding:11px 20px;background:{COLORES['azul']};color:#fff;
        text-decoration:none;border-radius:8px;font-weight:700;">
-      Abrir Finanzas JJ</a>
+      Abrir {marca.NOMBRE_APP}</a>
   </div>
 </div></body></html>"""
 
@@ -421,7 +423,7 @@ def avisar_validacion(fecha: str, responsable: str, estado: str,
         if destinatario == excluir:
             continue
         try:
-            _enviar(correo, f"Finanzas JJ — {responsable} {titulo} del {dia}",
+            _enviar(correo, f"{marca.NOMBRE_APP} — {responsable} {titulo} del {dia}",
                     texto, html)
             enviados.append(destinatario)
         except Exception as e:
@@ -459,7 +461,7 @@ def enviar_alertas_diarias(db, fecha: str = None) -> dict:
             continue          # ya validó ese día: no le insistimos
         try:
             _enviar(correo,
-                    f"💰 Finanzas JJ — valida tus gastos del {_fecha_larga(fecha)}",
+                    f"💰 {marca.NOMBRE_APP} — valida tus gastos del {_fecha_larga(fecha)}",
                     cuerpo_texto(resumen, responsable),
                     cuerpo_html(resumen, responsable))
             enviados.append(responsable)
