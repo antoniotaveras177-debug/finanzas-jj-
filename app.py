@@ -1882,7 +1882,11 @@ def actualizar_donut(txs, rango, cuentas_data=None, tema=None):
             labels=df_mes["Categoria"],
             values=df_mes["Monto"],
             hole=0.55,
-            marker=dict(colors=paleta["serie"]),
+            # La serie se repite en ciclo: con más categorías que colores,
+            # Plotly pintaría las sobrantes con su paleta por defecto, ajena
+            # al tema.
+            marker=dict(colors=[paleta["serie"][i % len(paleta["serie"])]
+                                for i in range(len(df_mes))]),
             textinfo="percent",
             sort=True,
             hovertemplate="<b>%{label}</b><br>RD$ %{value:,.2f}<br>%{percent}<extra></extra>",

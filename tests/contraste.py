@@ -33,6 +33,7 @@ PARES = [
     ("--jj-tenue", "--jj-superficie-2", NORMAL, "etiquetas en campos y selectores"),
     ("--jj-primario-texto", "--jj-superficie", NORMAL, "enlaces e iconos en tarjetas"),
     ("--jj-primario-texto", "--jj-fondo", NORMAL, "fechas del período, marca"),
+    ("--jj-primario-texto", "--jj-superficie-2", NORMAL, "código de la guía, enlaces en campos"),
     ("--jj-seg-activo-texto", "--jj-seg-activo", NORMAL, "opción elegida del selector"),
     ("--jj-sobre-primario", "--jj-primario", GRANDE, "texto de los botones"),
     ("--jj-sobre-primario", "--jj-primario-hover", GRANDE, "botón al pasar por encima"),

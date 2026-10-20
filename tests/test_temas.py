@@ -85,3 +85,16 @@ def test_el_selector_ofrece_todos_los_temas(app_mod):
     opciones = hoja.children.children
     assert [o.id["index"] for o in opciones] == list(temas.TEMAS)
     assert all(temas.TEMAS[o.id["index"]]["nombre"] in textos(o) for o in opciones)
+
+
+def test_el_donut_no_se_queda_sin_colores_del_tema(app_mod):
+    # Hay más categorías de gasto que colores en la serie: las que sobran
+    # repiten la serie en vez de caer en la paleta por defecto de Plotly.
+    categorias = app_mod.CATEGORIAS["Egreso"]
+    txs = [{"Fecha": app_mod.obtener_fechas_filtro("mes_actual")[0], "Tipo": "Egreso",
+            "Categoria": c, "Monto": 100 + i} for i, c in enumerate(categorias)]
+    rango = app_mod.filtrar_fechas_locales("mes_actual")
+    for clave, tema in temas.TEMAS.items():
+        colores = app_mod.actualizar_donut(txs, rango, None, clave).data[0].marker.colors
+        assert len(colores) == len(categorias) > len(tema["serie"])
+        assert set(colores) <= set(tema["serie"])
