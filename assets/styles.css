@@ -1,10 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    styles.css — Finanzas JJ
-   Interfaz de app móvil sobre Bootstrap (FLATLY), con dos temas.
+   Interfaz de app móvil sobre Bootstrap (FLATLY), con varios temas de color.
    Dash carga automáticamente todo lo que haya en assets/.
 
    Índice:
-     1. Temas (rosa y bosque)
+     1. Temas
      2. Puente con Bootstrap
      3. Base y armazón de la app
      4. Barra superior y barra de pestañas
@@ -22,9 +22,35 @@
    Los colores NUNCA van escritos fuera de la sección 1: todo usa las
    variables --jj-*, y cambiar de tema es cambiar el atributo data-tema de
    <html> (lo hacen el <head> de app.py al cargar y el callback del tema).
+
+   Cada tema es un bloque html[data-tema="clave"] con TODAS las variables de
+   temas.VARIABLES, y su entrada en temas.py. tests/test_temas.py comprueba
+   las dos cosas y el contraste de cada texto con su fondo.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /* ── 1. Temas ─────────────────────────────────────────────────────────────── */
+/* Qué es cada variable:
+     fondo, fondo-deco      fondo de la página (y su degradado decorativo)
+     superficie(-2)         tarjetas y campos
+     borde                  líneas y bordes suaves
+     texto, tenue           texto principal y secundario
+     primario(-hover)       relleno de botones, pestaña activa, foco
+     primario-texto         el primario cuando es TEXTO o icono (enlaces,
+                            fechas del período…): más oscuro en los temas
+                            claros para que se lea sobre blanco
+     secundario, suave,     colores de apoyo de la paleta
+     acento
+     sobre-primario         texto sobre un relleno primario
+     seleccion              fila seleccionada, hover suave
+     ok, bad, warn          entra / sale / atención (texto y rellenos)
+     sobre-ok/bad/warn      texto sobre esos rellenos
+     hero, hero-texto,      la tarjeta del patrimonio neto
+     hero-dato
+     tc-1/2/3, tc-texto     caras de las tarjetas de crédito y su texto
+     seg-activo(-texto)     opción elegida de un selector segmentado
+     barra                  fondo translúcido de la barra de pestañas
+     sombra                 sombra de tarjetas
+     --bs-link-color-rgb    primario-texto en «r, g, b» (lo pide Bootstrap) */
 
 /* Rosa: Dust Grey D6D2D2 · Lavender Veil F1E4F3 · Soft Blossom F4BBD3 ·
    Pink Carnation F686BD · Rose Kiss FE5D9F. Tema claro. */
@@ -43,6 +69,7 @@ html[data-tema="rosa"] {
 
     --jj-primario: #FE5D9F;
     --jj-primario-hover: #f2448a;
+    --jj-primario-texto: #FE5D9F;
     --jj-secundario: #F686BD;
     --jj-suave: #F4BBD3;
     --jj-acento: #F686BD;
@@ -52,6 +79,9 @@ html[data-tema="rosa"] {
     --jj-ok: #2e9d7a;
     --jj-bad: #e0457b;
     --jj-warn: #d9822b;
+    --jj-sobre-ok: #ffffff;
+    --jj-sobre-bad: #ffffff;
+    --jj-sobre-warn: #ffffff;
 
     --jj-hero: linear-gradient(140deg, #FE5D9F 0%, #F686BD 52%, #F4BBD3 100%);
     --jj-hero-texto: #ffffff;
@@ -59,12 +89,14 @@ html[data-tema="rosa"] {
     --jj-tc-1: linear-gradient(135deg, #FE5D9F 0%, #F686BD 100%);
     --jj-tc-2: linear-gradient(135deg, #8a3d68 0%, #FE5D9F 100%);
     --jj-tc-3: linear-gradient(135deg, #34182b 0%, #8b4a70 100%);
+    --jj-tc-texto: #ffffff;
 
     --jj-seg-activo: #ffffff;
     --jj-seg-activo-texto: #34182b;
     --jj-barra: rgba(255, 255, 255, 0.82);
 
     --jj-sombra: 0 1px 2px rgba(52, 24, 43, 0.04), 0 10px 28px -12px rgba(52, 24, 43, 0.14);
+    --bs-link-color-rgb: 254, 93, 159;
     --jj-radio: 22px;
     color-scheme: light;
 }
@@ -83,6 +115,7 @@ html[data-tema="verde"] {
 
     --jj-primario: #90A955;
     --jj-primario-hover: #a3bd66;
+    --jj-primario-texto: #90A955;
     --jj-secundario: #4F772D;
     --jj-suave: #31572C;
     --jj-acento: #ECF39E;
@@ -92,6 +125,9 @@ html[data-tema="verde"] {
     --jj-ok: #b5d36b;
     --jj-bad: #ff8a7a;
     --jj-warn: #f2c14e;
+    --jj-sobre-ok: #132A13;
+    --jj-sobre-bad: #132A13;
+    --jj-sobre-warn: #132A13;
 
     --jj-hero: linear-gradient(140deg, #31572C 0%, #4F772D 55%, #90A955 100%);
     --jj-hero-texto: #f6f9dd;
@@ -99,12 +135,14 @@ html[data-tema="verde"] {
     --jj-tc-1: linear-gradient(135deg, #4F772D 0%, #90A955 100%);
     --jj-tc-2: linear-gradient(135deg, #0c1d0c 0%, #31572C 100%);
     --jj-tc-3: linear-gradient(135deg, #31572C 0%, #6f8f3f 100%);
+    --jj-tc-texto: #ffffff;
 
     --jj-seg-activo: #90A955;
     --jj-seg-activo-texto: #132A13;
     --jj-barra: rgba(19, 42, 19, 0.86);
 
     --jj-sombra: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+    --bs-link-color-rgb: 144, 169, 85;
     color-scheme: dark;
 }
 
@@ -123,14 +161,9 @@ html[data-tema] {
     --bs-secondary-bg: var(--jj-superficie-2);
     --bs-tertiary-bg: var(--jj-superficie-2);
     --bs-border-color: var(--jj-borde);
-    --bs-link-color: var(--jj-primario);
-    --bs-link-hover-color: var(--jj-primario-hover);
-    --bs-link-color-rgb: 254, 93, 159;
+    --bs-link-color: var(--jj-primario-texto);
+    --bs-link-hover-color: var(--jj-primario-texto);
     --bs-focus-ring-color: color-mix(in srgb, var(--jj-primario) 30%, transparent);
-}
-
-html[data-tema="verde"] {
-    --bs-link-color-rgb: 144, 169, 85;
 }
 
 /* ── 3. Base y armazón ────────────────────────────────────────────────────── */
@@ -258,7 +291,7 @@ html[data-vista="plan"] #vista-plan {
     font-weight: 800;
     letter-spacing: 0.1em;
     text-transform: uppercase;
-    color: var(--jj-primario);
+    color: var(--jj-primario-texto);
 }
 
 .btn-icono {
@@ -278,7 +311,7 @@ html[data-vista="plan"] #vista-plan {
 }
 
 .btn-icono:hover {
-    color: var(--jj-primario);
+    color: var(--jj-primario-texto);
 }
 
 .btn-icono:active {
@@ -335,7 +368,7 @@ html[data-vista="inicio"] .tab-inicio,
 html[data-vista="movimientos"] .tab-movimientos,
 html[data-vista="cuentas"] .tab-cuentas,
 html[data-vista="plan"] .tab-plan {
-    color: var(--jj-primario);
+    color: var(--jj-primario-texto);
 }
 
 html:not([data-vista]) .tab-inicio .tab-icono,
@@ -359,7 +392,7 @@ html[data-vista="plan"] .tab-plan .tab-icono {
 }
 
 html[data-vista="registrar"] .tab-registrar {
-    color: var(--jj-primario);
+    color: var(--jj-primario-texto);
 }
 
 html[data-vista="registrar"] .tab-registrar .tab-icono {
@@ -407,7 +440,7 @@ html[data-vista="registrar"] .tab-registrar .tab-icono {
     place-items: center;
     border-radius: 11px;
     font-size: 0.85rem;
-    color: var(--jj-primario);
+    color: var(--jj-primario-texto);
     background: color-mix(in srgb, var(--jj-primario) 14%, transparent);
 }
 
@@ -438,7 +471,7 @@ html[data-vista="registrar"] .tab-registrar .tab-icono {
     content: "";
     position: absolute;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.12);
+    background: color-mix(in srgb, var(--jj-hero-texto) 12%, transparent);
     pointer-events: none;
 }
 
@@ -502,7 +535,7 @@ html[data-vista="registrar"] .tab-registrar .tab-icono {
     margin: 8px 2px 2px;
     font-size: 0.8rem;
     font-weight: 700;
-    color: var(--jj-primario);
+    color: var(--jj-primario-texto);
 }
 
 .periodo small {
@@ -688,10 +721,9 @@ html[data-vista="registrar"] .tab-registrar .tab-icono {
 }
 
 /* El tipo se pinta de su color: verde entra, rojo sale, primario se mueve. */
-.segmentado-tipo .form-check:nth-child(1) .segmento.activo { background: var(--jj-ok);  color: #fff; }
-.segmentado-tipo .form-check:nth-child(2) .segmento.activo { background: var(--jj-bad); color: #fff; }
+.segmentado-tipo .form-check:nth-child(1) .segmento.activo { background: var(--jj-ok);  color: var(--jj-sobre-ok); }
+.segmentado-tipo .form-check:nth-child(2) .segmento.activo { background: var(--jj-bad); color: var(--jj-sobre-bad); }
 .segmentado-tipo .form-check:nth-child(3) .segmento.activo { background: var(--jj-primario); color: var(--jj-sobre-primario); }
-html[data-tema="verde"] .segmentado-tipo .form-check:nth-child(-n+2) .segmento.activo { color: #132A13; }
 
 .campo {
     margin-bottom: 12px;
@@ -769,13 +801,13 @@ html[data-tema] .btn-warning,
 html[data-tema] .btn-danger {
     --bs-btn-bg: var(--c);
     --bs-btn-border-color: var(--c);
-    --bs-btn-color: var(--jj-sobre-c, #fff);
+    --bs-btn-color: var(--sc);
     --bs-btn-hover-bg: color-mix(in srgb, var(--c) 88%, #000);
     --bs-btn-hover-border-color: color-mix(in srgb, var(--c) 88%, #000);
-    --bs-btn-hover-color: var(--jj-sobre-c, #fff);
+    --bs-btn-hover-color: var(--sc);
     --bs-btn-active-bg: color-mix(in srgb, var(--c) 80%, #000);
     --bs-btn-active-border-color: color-mix(in srgb, var(--c) 80%, #000);
-    --bs-btn-active-color: var(--jj-sobre-c, #fff);
+    --bs-btn-active-color: var(--sc);
     --bs-btn-disabled-bg: var(--c);
     --bs-btn-disabled-border-color: var(--c);
 }
@@ -783,23 +815,23 @@ html[data-tema] .btn-danger {
 html[data-tema] .btn-outline-success,
 html[data-tema] .btn-outline-danger,
 html[data-tema] .btn-outline-primary {
-    --bs-btn-color: var(--c);
+    --bs-btn-color: var(--ct, var(--c));
     --bs-btn-border-color: color-mix(in srgb, var(--c) 55%, transparent);
     --bs-btn-hover-bg: var(--c);
     --bs-btn-hover-border-color: var(--c);
-    --bs-btn-hover-color: var(--jj-sobre-c, #fff);
+    --bs-btn-hover-color: var(--sc);
     --bs-btn-active-bg: var(--c);
     --bs-btn-active-border-color: var(--c);
-    --bs-btn-active-color: var(--jj-sobre-c, #fff);
-    --bs-btn-disabled-color: var(--c);
+    --bs-btn-active-color: var(--sc);
+    --bs-btn-disabled-color: var(--ct, var(--c));
     --bs-btn-disabled-border-color: color-mix(in srgb, var(--c) 40%, transparent);
 }
 
-html[data-tema] .btn-success, html[data-tema] .btn-outline-success { --c: var(--jj-ok); }
-html[data-tema] .btn-warning { --c: var(--jj-warn); }
-html[data-tema] .btn-danger,  html[data-tema] .btn-outline-danger  { --c: var(--jj-bad); }
-html[data-tema] .btn-outline-primary { --c: var(--jj-primario); }
-html[data-tema="verde"] { --jj-sobre-c: #132A13; }
+/* --c es el color del botón y --sc el de su texto encima. */
+html[data-tema] .btn-success, html[data-tema] .btn-outline-success { --c: var(--jj-ok);  --sc: var(--jj-sobre-ok); }
+html[data-tema] .btn-warning { --c: var(--jj-warn); --sc: var(--jj-sobre-warn); }
+html[data-tema] .btn-danger,  html[data-tema] .btn-outline-danger  { --c: var(--jj-bad); --sc: var(--jj-sobre-bad); }
+html[data-tema] .btn-outline-primary { --c: var(--jj-primario); --sc: var(--jj-sobre-primario); --ct: var(--jj-primario-texto); }
 
 html[data-tema] .btn-secondary {
     --bs-btn-bg: var(--jj-superficie-2);
@@ -896,7 +928,7 @@ html[data-tema] .btn-secondary {
     border-radius: 14px;
     border: 1.5px dashed color-mix(in srgb, var(--jj-primario) 55%, var(--jj-borde));
     background: color-mix(in srgb, var(--jj-primario) 7%, transparent);
-    color: var(--jj-primario);
+    color: var(--jj-primario-texto);
     font-size: 0.9rem;
     text-align: center;
     cursor: pointer;
@@ -926,7 +958,7 @@ html[data-tema] .btn-secondary {
 .guia summary {
     font-weight: 700;
     cursor: pointer;
-    color: var(--jj-primario);
+    color: var(--jj-primario-texto);
 }
 
 .guia ul {
@@ -938,7 +970,7 @@ html[data-tema] .btn-secondary {
 .guia li { margin-bottom: 6px; }
 
 .guia code {
-    color: var(--jj-primario);
+    color: var(--jj-primario-texto);
     background: var(--jj-superficie-2);
     padding: 1px 6px;
     border-radius: 6px;
@@ -1065,7 +1097,7 @@ html[data-tema] .btn-secondary {
     justify-content: space-between;
     padding: 16px 18px;
     border-radius: 20px;
-    color: #fff;
+    color: var(--jj-tc-texto);
     background: var(--jj-tc-1);
     box-shadow: 0 16px 30px -16px rgba(0, 0, 0, 0.55);
 }
@@ -1081,7 +1113,7 @@ html[data-tema] .btn-secondary {
     top: -100px;
     right: -80px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.12);
+    background: color-mix(in srgb, var(--jj-tc-texto) 12%, transparent);
 }
 
 .tc-cara > * { position: relative; }
@@ -1123,13 +1155,13 @@ html[data-tema] .btn-secondary {
     margin-bottom: 6px;
     border-radius: 99px;
     overflow: hidden;
-    background: rgba(255, 255, 255, 0.28);
+    background: color-mix(in srgb, var(--jj-tc-texto) 28%, transparent);
 }
 
 .tc-uso-relleno {
     height: 100%;
     border-radius: inherit;
-    background: #fff;
+    background: var(--jj-tc-texto);
 }
 
 .tc-pequeno {
@@ -1159,7 +1191,7 @@ html[data-tema] .acordeon {
     --bs-accordion-btn-color: var(--jj-texto);
     --bs-accordion-btn-bg: transparent;
     --bs-accordion-active-bg: transparent;
-    --bs-accordion-active-color: var(--jj-primario);
+    --bs-accordion-active-color: var(--jj-primario-texto);
     --bs-accordion-btn-focus-box-shadow: none;
     --bs-accordion-btn-padding-x: 2px;
     --bs-accordion-btn-padding-y: 14px;
@@ -1221,10 +1253,36 @@ html[data-tema] .acordeon {
     color: var(--jj-tenue);
 }
 
+/* Selector de tema: hoja que sube desde abajo (dbc.Offcanvas). */
+html[data-tema] .hoja-temas {
+    --bs-offcanvas-bg: var(--jj-superficie);
+    --bs-offcanvas-color: var(--jj-texto);
+    --bs-offcanvas-border-color: var(--jj-borde);
+    height: auto;
+    max-height: 85vh;
+    max-height: 85dvh;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+}
+
+.hoja-temas .offcanvas-title {
+    font-weight: 800;
+}
+
 .tema-selector {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
+    max-width: 960px;
+    margin: 0 auto;
+}
+
+@media (min-width: 576px) {
+    .tema-selector { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 992px) {
+    .tema-selector { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .tema-opcion {
@@ -1237,8 +1295,16 @@ html[data-tema] .acordeon {
     background: var(--jj-superficie-2);
     color: var(--jj-texto);
     font-weight: 700;
+    text-align: left;
     cursor: pointer;
-    transition: border-color 160ms ease, box-shadow 160ms ease;
+    transition: border-color 160ms ease, box-shadow 160ms ease, transform 120ms ease;
+}
+
+.tema-opcion:active { transform: scale(0.97); }
+
+.tema-opcion.activa {
+    border-color: var(--jj-primario);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--jj-primario) 22%, transparent);
 }
 
 .tema-muestras {
@@ -1246,14 +1312,23 @@ html[data-tema] .acordeon {
     height: 46px;
     overflow: hidden;
     border-radius: 10px;
+    /* Una muestra blanca sobre una tarjeta blanca no se vería sin borde. */
+    border: 1px solid color-mix(in srgb, var(--jj-texto) 14%, transparent);
 }
 
 .tema-muestras span { flex: 1; }
 
-html[data-tema="rosa"] .btn-tema-rosa,
-html[data-tema="verde"] .btn-tema-verde {
-    border-color: var(--jj-primario);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--jj-primario) 22%, transparent);
+.tema-pie {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.tema-modo {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--jj-tenue);
 }
 
 /* ── 12. Alertas, tablas, modales e insignias ─────────────────────────────── */
@@ -1322,11 +1397,10 @@ html[data-tema] .modal-footer {
 
 html[data-tema] .modal-title { font-weight: 800; }
 
-html[data-tema] .badge.bg-success,   html[data-tema] .text-bg-success   { background-color: var(--jj-ok) !important; }
-html[data-tema] .badge.bg-warning,   html[data-tema] .text-bg-warning   { background-color: var(--jj-warn) !important; }
-html[data-tema] .badge.bg-danger,    html[data-tema] .text-bg-danger    { background-color: var(--jj-bad) !important; }
-html[data-tema] .badge.bg-secondary, html[data-tema] .text-bg-secondary { background-color: var(--jj-tenue) !important; }
-html[data-tema="verde"] .badge { color: #132A13; }
+html[data-tema] .badge.bg-success,   html[data-tema] .text-bg-success   { background-color: var(--jj-ok) !important;    color: var(--jj-sobre-ok) !important; }
+html[data-tema] .badge.bg-warning,   html[data-tema] .text-bg-warning   { background-color: var(--jj-warn) !important;  color: var(--jj-sobre-warn) !important; }
+html[data-tema] .badge.bg-danger,    html[data-tema] .text-bg-danger    { background-color: var(--jj-bad) !important;   color: var(--jj-sobre-bad) !important; }
+html[data-tema] .badge.bg-secondary, html[data-tema] .text-bg-secondary { background-color: var(--jj-tenue) !important; color: var(--jj-superficie) !important; }
 
 .badge {
     border-radius: 999px;
@@ -1335,7 +1409,7 @@ html[data-tema="verde"] .badge { color: #132A13; }
 
 html[data-tema] .text-success { color: var(--jj-ok) !important; }
 html[data-tema] .text-danger  { color: var(--jj-bad) !important; }
-html[data-tema] .text-primary { color: var(--jj-primario) !important; }
+html[data-tema] .text-primary { color: var(--jj-primario-texto) !important; }
 
 /* ── 13. Pantallas grandes ────────────────────────────────────────────────── */
 

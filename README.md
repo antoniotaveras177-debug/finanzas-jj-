@@ -18,6 +18,7 @@ finanzas_pareja/
 ├── avisos.py                 # Avisos inmediatos por Telegram
 ├── tarjetas.py               # Calendario de las tarjetas (corte, fecha límite, avisos)
 ├── bot_telegram.py           # Registrar gastos y consultar tarjetas desde Telegram
+├── temas.py                  # Registro de los temas de color (selector, gráficos)
 ├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
 │
 ├── tests/                    # Pruebas automáticas (pytest)
@@ -29,7 +30,7 @@ finanzas_pareja/
 ├── .gitignore                # Archivos excluidos de Git
 │
 ├── assets/
-│   ├── styles.css            # Interfaz móvil y los dos temas (rosa y bosque)
+│   ├── styles.css            # Interfaz móvil y los temas de color
 │   ├── sesion.js             # Lleva al acceso si la sesión caduca con la página abierta
 │   └── app.js                # Cambia de vista (pestañas) sin ir al servidor
 │
@@ -188,22 +189,51 @@ La página se maneja como una app: barra arriba con el saludo, el tema,
 Cambiar de pestaña no va al servidor (lo hace `assets/app.js`), y la última
 pestaña abierta se recuerda.
 
-#### Dos temas, recordados en cada aparato
+#### Siete temas, recordados en cada aparato
 
 | Tema | Paleta | Estilo |
 |------|--------|--------|
 | **Rosa** | `D6D2D2` · `F1E4F3` · `F4BBD3` · `F686BD` · `FE5D9F` | Claro |
 | **Bosque** | `132A13` · `31572C` · `4F772D` · `90A955` · `ECF39E` | Oscuro |
+| **Cielo** | `545E75` · `63ADF2` · `A7CCED` · `304D6D` · `82A0BC` | Claro |
+| **Carmesí** | `090809` · `F40000` · `F44E3F` · `F4796B` · `F4998D` | Oscuro |
+| **Oliva** | `ECFEAA` · `E2DE84` · `A6A670` · `86836D` · `626267` | Claro |
+| **Frambuesa** | `FFFFFF` · `FFF8E8` · `FCD581` · `D52941` · `990D35` | Claro |
+| **Eléctrico** | `31393C` · `2176FF` · `33A1FD` · `FDCA40` · `F79824` | Oscuro |
 
-Se cambia con el botón de la paleta (arriba) o en **Plan → Apariencia**. La
-elección se guarda en el navegador (`localStorage`), así que al volver a
-entrar sale el mismo tema, sin parpadeo: se aplica en el `<head>` antes de
-pintar. Es por aparato: Jose puede tener el bosque en su móvil y Jeanny el
-rosa en el suyo.
+Se elige con el botón de la paleta (arriba) o en **Plan → Apariencia**: sube
+una hoja con una muestra de cada tema, y tocar una lo aplica al momento, así
+que se pueden ir probando. La elección se guarda en el navegador
+(`localStorage`), así que al volver a entrar sale el mismo tema, sin
+parpadeo: se aplica en el `<head>` antes de pintar. Es por aparato: Jose
+puede tener el bosque en su móvil y Jeanny el rosa en el suyo.
 
-Todos los colores son variables CSS (`--jj-*`) definidas una sola vez por tema
-en `assets/styles.css`; los gráficos de Plotly usan los mismos tonos desde
-`TEMAS` en `app.py`.
+#### Cómo está hecho (y cómo añadir otro)
+
+Un tema son dos mitades que van juntas:
+
+1. Un bloque `html[data-tema="clave"]` en `assets/styles.css` con todas las
+   variables `--jj-*` (qué es cada una está documentado al principio de la
+   hoja).
+2. Su entrada en `temas.py`: nombre, si es oscuro, las cinco muestras del
+   selector y los colores de los gráficos (Plotly no lee variables CSS).
+
+El selector, el `<head>` y el callback que lo cambia se construyen solos a
+partir de `temas.py`.
+
+**Todo el texto se tiene que leer.** `tests/test_temas.py` comprueba que las
+dos mitades cuadran y el contraste de cada texto con su fondo, con los
+mínimos de WCAG AA: 4.5 para texto normal y 3.0 para texto en negrita sobre
+un relleno (botones, la cifra del patrimonio, las tarjetas). Para revisar un
+borrador antes de añadirlo:
+
+```bash
+python tests/contraste.py borrador.css
+```
+
+Por eso algunos colores no son el hex exacto de la paleta: cuando el blanco
+no se leía sobre un rosa claro, por ejemplo, se usa un tono algo más intenso
+de la misma familia.
 
 ### Cuentas y tarjetas desde la app
 
