@@ -47,6 +47,7 @@
      hero, hero-texto,      la tarjeta del patrimonio neto
      hero-dato
      tc-1/2/3, tc-texto     caras de las tarjetas de crédito y su texto
+     tc-brillo              el círculo de luz decorativo de esas caras
      seg-activo(-texto)     opción elegida de un selector segmentado
      barra                  fondo translúcido de la barra de pestañas
      sombra                 sombra de tarjetas
@@ -76,20 +77,21 @@ html[data-tema="rosa"] {
     --jj-sobre-primario: #ffffff;
     --jj-seleccion: #fde4ef;
 
-    --jj-ok: #2e9d7a;
-    --jj-bad: #d93a4a;
-    --jj-warn: #d47d26;
+    --jj-ok: #1f8566;
+    --jj-bad: #cf3a32;
+    --jj-warn: #b5641d;
     --jj-sobre-ok: #ffffff;
     --jj-sobre-bad: #ffffff;
     --jj-sobre-warn: #ffffff;
 
-    --jj-hero: linear-gradient(140deg, #fd5399 0%, #f35ba6 52%, #e6659c 100%);
+    --jj-hero: linear-gradient(140deg, #e33d85 0%, #db4592 52%, #cf4d8a 100%);
     --jj-hero-texto: #ffffff;
     --jj-hero-dato: rgba(52, 24, 43, 0.18);
-    --jj-tc-1: linear-gradient(135deg, #fd5399 0%, #f35ba6 100%);
-    --jj-tc-2: linear-gradient(135deg, #8a3d68 0%, #fd5399 100%);
+    --jj-tc-1: linear-gradient(135deg, #e33d85 0%, #db4592 100%);
+    --jj-tc-2: linear-gradient(135deg, #8a3d68 0%, #e33d85 100%);
     --jj-tc-3: linear-gradient(135deg, #34182b 0%, #8b4a70 100%);
     --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
 
     --jj-seg-activo: #ffffff;
     --jj-seg-activo-texto: #34182b;
@@ -132,10 +134,11 @@ html[data-tema="verde"] {
     --jj-hero: linear-gradient(140deg, #31572C 0%, #4F772D 55%, #7f954b 100%);
     --jj-hero-texto: #f6f9dd;
     --jj-hero-dato: rgba(19, 42, 19, 0.3);
-    --jj-tc-1: linear-gradient(135deg, #4F772D 0%, #839a4d 100%);
+    --jj-tc-1: linear-gradient(135deg, #4F772D 0%, #6b843c 100%);
     --jj-tc-2: linear-gradient(135deg, #0c1d0c 0%, #31572C 100%);
     --jj-tc-3: linear-gradient(135deg, #31572C 0%, #4F772D 100%);
     --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
 
     --jj-seg-activo: #90A955;
     --jj-seg-activo-texto: #132A13;
@@ -163,7 +166,7 @@ html[data-tema="cielo"] {
     --jj-primario-texto: #1d68ad;
     --jj-secundario: #304D6D;
     --jj-suave: #A7CCED;
-    --jj-acento: #82A0BC;
+    --jj-acento: #5d7fa0;
     --jj-sobre-primario: #1d324a;
     --jj-seleccion: #dcebfa;
 
@@ -177,10 +180,11 @@ html[data-tema="cielo"] {
     --jj-hero: linear-gradient(140deg, #304D6D 0%, #2a6fb8 52%, #378ade 100%);
     --jj-hero-texto: #ffffff;
     --jj-hero-dato: rgba(29, 50, 74, 0.24);
-    --jj-tc-1: linear-gradient(135deg, #1e6bb8 0%, #378ade 100%);
+    --jj-tc-1: linear-gradient(135deg, #1e6bb8 0%, #2b7cc9 100%);
     --jj-tc-2: linear-gradient(135deg, #434b5f 0%, #545E75 50%, #5d7fa0 100%);
     --jj-tc-3: linear-gradient(135deg, #172a40 0%, #304D6D 100%);
     --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
 
     --jj-seg-activo: #ffffff;
     --jj-seg-activo-texto: #304D6D;
@@ -213,7 +217,7 @@ html[data-tema="carmesi"] {
     --jj-seleccion: #35171a;
 
     --jj-ok: #4fd1a6;
-    --jj-bad: #e80000;
+    --jj-bad: #ff3b3b;
     --jj-warn: #f6b13c;
     --jj-sobre-ok: #090809;
     --jj-sobre-bad: #ffffff;
@@ -223,9 +227,10 @@ html[data-tema="carmesi"] {
     --jj-hero-texto: #ffffff;
     --jj-hero-dato: rgba(9, 8, 9, 0.24);
     --jj-tc-1: linear-gradient(135deg, #9e0006 0%, #F40000 100%);
-    --jj-tc-2: linear-gradient(135deg, #1e1214 0%, #3d1417 55%, #7a0a10 100%);
+    --jj-tc-2: linear-gradient(135deg, #2e1417 0%, #4a161a 55%, #7a0a10 100%);
     --jj-tc-3: linear-gradient(135deg, #c4473a 0%, #e2685a 100%);
     --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
 
     --jj-seg-activo: #F4998D;
     --jj-seg-activo-texto: #090809;
@@ -267,10 +272,11 @@ html[data-tema="oliva"] {
     --jj-hero: linear-gradient(140deg, #A6A670 0%, #E2DE84 55%, #ECFEAA 100%);
     --jj-hero-texto: #2E2E33;
     --jj-hero-dato: rgba(255, 255, 255, 0.3);
-    --jj-tc-1: linear-gradient(135deg, #575829 0%, #8a8a55 100%);
+    --jj-tc-1: linear-gradient(135deg, #575829 0%, #737440 100%);
     --jj-tc-2: linear-gradient(135deg, #3c3c41 0%, #626267 100%);
     --jj-tc-3: linear-gradient(135deg, #4d4b3b 0%, #86836D 55%, #9a8634 100%);
     --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
 
     --jj-seg-activo: #ECFEAA;
     --jj-seg-activo-texto: #3B3C1A;
@@ -304,7 +310,7 @@ html[data-tema="frambuesa"] {
 
     --jj-ok: #13896b;
     --jj-bad: #d9531f;
-    --jj-warn: #c87b0e;
+    --jj-warn: #b36d08;
     --jj-sobre-ok: #ffffff;
     --jj-sobre-bad: #ffffff;
     --jj-sobre-warn: #3b1421;
@@ -313,9 +319,10 @@ html[data-tema="frambuesa"] {
     --jj-hero-texto: #FFF8E8;
     --jj-hero-dato: rgba(0, 0, 0, 0.18);
     --jj-tc-1: linear-gradient(135deg, #990D35 0%, #D52941 100%);
-    --jj-tc-2: linear-gradient(135deg, #8a5d07 0%, #a07510 55%, #b8880f 100%);
+    --jj-tc-2: linear-gradient(135deg, #7f5405 0%, #946708 55%, #a3760c 100%);
     --jj-tc-3: linear-gradient(135deg, #3b1421 0%, #6b0f2c 100%);
     --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
 
     --jj-seg-activo: #FCD581;
     --jj-seg-activo-texto: #990D35;
@@ -361,6 +368,7 @@ html[data-tema="electrico"] {
     --jj-tc-2: linear-gradient(135deg, #F79824 0%, #FDCA40 100%);
     --jj-tc-3: linear-gradient(135deg, #9ca8ad 0%, #d3d9dc 100%);
     --jj-tc-texto: #1b2022;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.2);
 
     --jj-seg-activo: #33A1FD;
     --jj-seg-activo-texto: #1b2022;
@@ -1237,12 +1245,41 @@ html[data-tema] .btn-secondary {
     background-color: var(--jj-superficie) !important;
     border-bottom: 1px solid var(--jj-borde) !important;
     width: 34px;
+    /* La celda es más estrecha que el radio con su relleno: sin esto asoma
+       la elipsis («…») de style_cell junto a cada círculo. */
+    text-overflow: clip !important;
 }
 
+/* Dash le aplica style_cell, no style_header: sin esto la esquina de la
+   cabecera sale del color de las filas. */
+#tabla-transacciones th.dash-select-header {
+    background-color: var(--jj-superficie-2) !important;
+}
+
+/* Radios dibujados con el tema: los del navegador en modo oscuro son discos
+   grises que no pegan con ninguna paleta. */
 #tabla-transacciones input[type="radio"] {
-    accent-color: var(--jj-primario);
+    -webkit-appearance: none;
+    appearance: none;
     width: 18px;
     height: 18px;
+    margin: 0;
+    border-radius: 50%;
+    border: 2px solid var(--jj-tenue);
+    background: var(--jj-superficie-2);
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+#tabla-transacciones input[type="radio"]:checked {
+    border-color: var(--jj-primario);
+    background: radial-gradient(circle, var(--jj-primario) 0 4px, var(--jj-superficie-2) 5px);
+}
+
+/* La fila elegida con el círculo se tiñe entera. {"state": "selected"} de
+   style_data_conditional solo marca la celda activa, no la fila elegida. */
+#tabla-transacciones tr:has(input[type="radio"]:checked) td {
+    background-color: var(--jj-seleccion) !important;
 }
 
 #tabla-transacciones .previous-next-container {
@@ -1338,7 +1375,7 @@ html[data-tema] .btn-secondary {
     top: -100px;
     right: -80px;
     border-radius: 50%;
-    background: color-mix(in srgb, var(--jj-tc-texto) 12%, transparent);
+    background: var(--jj-tc-brillo);
 }
 
 .tc-cara > * { position: relative; }
@@ -1427,6 +1464,21 @@ html[data-tema] .acordeon {
 .acordeon .accordion-button {
     font-weight: 700;
     font-size: 0.95rem;
+}
+
+/* La flecha de Bootstrap es un SVG con un gris fijo: se usa como máscara y
+   la pinta el tema. */
+.acordeon .accordion-button::after {
+    background-image: none !important;
+    background-color: var(--jj-tenue);
+    -webkit-mask: var(--bs-accordion-btn-icon) center / contain no-repeat;
+    mask: var(--bs-accordion-btn-icon) center / contain no-repeat;
+}
+
+.acordeon .accordion-button:not(.collapsed)::after {
+    background-color: var(--jj-primario-texto);
+    -webkit-mask-image: var(--bs-accordion-btn-active-icon);
+    mask-image: var(--bs-accordion-btn-active-icon);
 }
 
 .acordeon .accordion-item:last-child .accordion-button.collapsed {
@@ -1576,6 +1628,15 @@ html[data-tema] .alert-warning   { --a: var(--jj-warn); }
 html[data-tema] .alert-info,
 html[data-tema] .alert-primary   { --a: var(--jj-primario); }
 html[data-tema] .alert-secondary { --a: var(--jj-tenue); }
+
+/* La X de cerrar: Flatly la dibuja blanca sobre sus alertas de color, y en
+   modo oscuro Bootstrap la invierte a negra. Sobre las alertas del tema
+   (tinte suave) hace falta al revés: negra en los claros, y el invertido de
+   Bootstrap la vuelve blanca en los oscuros. */
+html[data-tema] .alert .btn-close {
+    --bs-btn-close-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23000'%3e%3cpath d='M.293.293a1 1 0 0 1 1.414 0L8 6.586 14.293.293a1 1 0 1 1 1.414 1.414L9.414 8l6.293 6.293a1 1 0 0 1-1.414 1.414L8 9.414l-6.293 6.293a1 1 0 0 1-1.414-1.414L6.586 8 .293 1.707a1 1 0 0 1 0-1.414z'/%3e%3c/svg%3e");
+    --bs-btn-close-opacity: 0.6;
+}
 
 html[data-tema] .table {
     --bs-table-bg: transparent;

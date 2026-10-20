@@ -838,7 +838,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**383 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**425 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -851,7 +851,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 383 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 425 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
