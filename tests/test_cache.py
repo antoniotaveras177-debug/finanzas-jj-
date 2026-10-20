@@ -20,10 +20,21 @@ class HojaFalsa:
 
     def append_row(self, fila, value_input_option=None): pass
     def delete_rows(self, fila): pass
-    def update(self, rango, valores, value_input_option=None): pass
+    def update(self, rango=None, valores=None, value_input_option=None,
+               range_name=None, values=None): pass
 
     def find(self, valor, in_column=None):
         return type("Celda", (), {"row": 2})()
+
+    def row_values(self, n):
+        cabecera = list(self.filas[0].keys()) if self.filas else []
+        if n == 1:
+            return cabecera
+        return [self.filas[n - 2].get(c, "") for c in cabecera]
+
+    def col_values(self, n):
+        cabecera = self.row_values(1)
+        return [cabecera[n - 1]] + [f.get(cabecera[n - 1], "") for f in self.filas]
 
 
 @pytest.fixture
@@ -82,6 +93,8 @@ def test_filtrar_el_presupuesto_por_mes_no_cuesta_una_llamada(db_con_hojas):
     ("actualizar_transaccion", ("TX-1", {"Monto": 1})),
     ("eliminar_transaccion", ("TX-1",)),
     ("insertar_cuenta", ({"Nombre_Cuenta": "X"},)),
+    ("actualizar_cuenta", ("TC Qik", {"Dia_Corte": 5})),
+    ("eliminar_cuenta", ("TC Qik",)),
     ("insertar_presupuesto", ({"Mes_Anio": "09-2026"},)),
     ("registrar_validacion", ("2026-09-12", "Jose", "completo")),
 ])

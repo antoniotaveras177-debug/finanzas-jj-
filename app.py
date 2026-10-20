@@ -25,6 +25,8 @@ import facturas
 import notificaciones
 import avisos
 import seguridad
+import tarjetas
+import bot_telegram
 
 # ─── Logging ─────────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -41,23 +43,44 @@ CATEGORIAS = {
     "Transferencia":  ["Pago TC", "Transferencia entre Cuentas", "Ahorro", "Inversión"],
 }
 
+# Colores semánticos. Son variables CSS y no hex fijos: cada tema (rosa y
+# bosque) les da su propio tono en assets/styles.css, y la página entera
+# cambia con un solo atributo en <html>.
 COLORES = {
-    "verde":    "#2ecc71",
-    "amarillo": "#f39c12",
-    "rojo":     "#e74c3c",
-    "azul":     "#2c3e50",
-    "gris":     "#95a5a6",
+    "verde":    "var(--jj-ok)",
+    "amarillo": "var(--jj-warn)",
+    "rojo":     "var(--jj-bad)",
+    "azul":     "var(--jj-primario)",
+    "gris":     "var(--jj-tenue)",
+    "acento":   "var(--jj-acento)",
 }
 
 # Textos del botón principal del formulario (alta vs. edición)
-BTN_GUARDAR_TXT    = [html.I(className="fas fa-save me-2"), "Guardar Transacción"]
-BTN_ACTUALIZAR_TXT = [html.I(className="fas fa-sync-alt me-2"), "Actualizar Transacción"]
+BTN_GUARDAR_TXT    = [html.I(className="fas fa-check me-2"), "Guardar transacción"]
+BTN_ACTUALIZAR_TXT = [html.I(className="fas fa-rotate me-2"), "Actualizar transacción"]
 
-# Paleta Plotly personalizada
-PLOTLY_COLORS = [
-    "#2c3e50", "#3498db", "#2ecc71", "#e74c3c",
-    "#f39c12", "#9b59b6", "#1abc9c", "#e67e22",
-]
+# Los gráficos de Plotly no leen variables CSS: cada tema lleva aquí su
+# versión en hex de las mismas paletas.
+TEMAS = {
+    "rosa": {
+        "texto": "#3b2133", "tenue": "#8a7584", "rejilla": "#ecdcea",
+        "ingreso": "#2e9d7a", "egreso": "#e0457b",
+        "serie": ["#FE5D9F", "#F686BD", "#F4BBD3", "#b45f8a", "#D6D2D2",
+                  "#7d4e6b", "#ff9fc5", "#c9a9bd"],
+    },
+    "verde": {
+        "texto": "#eef3d6", "tenue": "#a9bb86", "rejilla": "#2a4a27",
+        "ingreso": "#b5d36b", "egreso": "#ff8a7a",
+        "serie": ["#90A955", "#ECF39E", "#4F772D", "#c5d97a", "#6f8f3f",
+                  "#dfe8b0", "#a7bf6b", "#31572C"],
+    },
+}
+TEMA_POR_DEFECTO = "rosa"
+
+
+def tema_de(nombre) -> dict:
+    return TEMAS.get(nombre or TEMA_POR_DEFECTO, TEMAS[TEMA_POR_DEFECTO])
+
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -69,15 +92,57 @@ app = dash.Dash(
     external_stylesheets=[
         dbc.themes.FLATLY,
         dbc.icons.FONT_AWESOME,
-        "https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap",
+        "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap",
     ],
     suppress_callback_exceptions=True,
-    title="💰 Finanzas JJ",
+    title="Finanzas JJ",
     meta_tags=[
-        {"name": "viewport", "content": "width=device-width, initial-scale=1.0"},
+        # viewport-fit=cover: en un iPhone la barra de pestañas respeta la
+        # franja del gesto de inicio (ver env(safe-area-inset-bottom)).
+        {"name": "viewport",
+         "content": "width=device-width, initial-scale=1.0, viewport-fit=cover"},
         {"name": "description", "content": "Gestión de finanzas en pareja - Jose & Jeanny"},
+        {"name": "theme-color", "content": "#FE5D9F"},
+        {"name": "apple-mobile-web-app-capable", "content": "yes"},
+        {"name": "mobile-web-app-capable", "content": "yes"},
+        {"name": "apple-mobile-web-app-status-bar-style", "content": "default"},
     ],
 )
+
+# El tema se aplica en <head>, antes de pintar nada: si esperara a los
+# callbacks, cada carga parpadearía con el tema rosa antes de pasar al verde.
+# Lee lo mismo que guarda dcc.Store(storage_type="local") de «store-tema».
+app.index_string = """<!DOCTYPE html>
+<html lang="es" data-tema="rosa">
+    <head>
+        {%metas%}
+        <title>{%title%}</title>
+        {%favicon%}
+        <script>
+        (function () {
+            var tema = "rosa";
+            try { tema = JSON.parse(localStorage.getItem("store-tema")) || tema; } catch (e) {}
+            if (tema !== "rosa" && tema !== "verde") { tema = "rosa"; }
+            var raiz = document.documentElement;
+            raiz.setAttribute("data-tema", tema);
+            raiz.setAttribute("data-bs-theme", tema === "verde" ? "dark" : "light");
+            try {
+                var vista = localStorage.getItem("jj-vista");
+                if (vista) { raiz.setAttribute("data-vista", vista); }
+            } catch (e) {}
+        })();
+        </script>
+        {%css%}
+    </head>
+    <body>
+        {%app_entry%}
+        <footer>
+            {%config%}
+            {%scripts%}
+            {%renderer%}
+        </footer>
+    </body>
+</html>"""
 
 server = app.server  # Flask server para despliegue
 
@@ -126,6 +191,66 @@ def _tarea_alerta_diaria():
 
     resultado = notificaciones.enviar_alertas_diarias(db, request.args.get("fecha"))
     return jsonify(resultado), (200 if resultado.get("ok") else 500)
+
+
+@server.route("/tareas/alertas-tarjetas", methods=["GET", "POST"])
+def _tarea_alertas_tarjetas():
+    """
+    Avisos de las tarjetas por Telegram: corte en 2 días, pago pendiente
+    hasta la fecha límite y fecha límite vencida. Lo llama un cron cada día.
+
+    Mismo token que la alerta diaria. `&fecha=AAAA-MM-DD` simula otro día
+    (para probar) y `&forzar=1` reenvía aunque ya se avisara hoy.
+    """
+    from flask import request, jsonify
+    import hmac as _hmac
+
+    esperado = notificaciones.TOKEN_TAREAS
+    if not esperado:
+        return jsonify({"ok": False,
+                        "error": "TOKEN_TAREAS no está configurado; endpoint deshabilitado."}), 503
+    recibido = request.args.get("token") or request.headers.get("X-Token", "")
+    if not _hmac.compare_digest(str(recibido), str(esperado)):
+        return jsonify({"ok": False, "error": "Token inválido."}), 403
+
+    hoy = None
+    if request.args.get("fecha"):
+        try:
+            hoy = date.fromisoformat(request.args["fecha"][:10])
+        except ValueError:
+            return jsonify({"ok": False, "error": "fecha debe ser AAAA-MM-DD."}), 400
+    resultado = tarjetas.enviar_alertas(db, hoy, forzar=request.args.get("forzar") == "1")
+    return jsonify(resultado), (200 if resultado.get("ok") else 500)
+
+
+@server.route("/telegram/webhook", methods=["POST"])
+def _webhook_telegram():
+    """
+    Mensajes que recibe el bot (gastos, /tarjetas, /pagada…).
+
+    Telegram manda en cada llamada la cabecera X-Telegram-Bot-Api-Secret-Token
+    con el secreto que se le dio en setWebhook; sin él no se atiende nada. La
+    respuesta al usuario viaja en el cuerpo de la contestación.
+    """
+    from flask import request, jsonify
+    import hmac as _hmac
+
+    secreto = bot_telegram.SECRETO_WEBHOOK
+    if not secreto:
+        return jsonify({"ok": False, "error": "TELEGRAM_WEBHOOK_SECRET no está "
+                                              "configurado; webhook deshabilitado."}), 503
+    recibido = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not _hmac.compare_digest(str(recibido), str(secreto)):
+        return jsonify({"ok": False, "error": "Secreto inválido."}), 403
+
+    try:
+        respuesta = bot_telegram.procesar_update(
+            request.get_json(silent=True) or {}, db, RESPONSABLES, CATEGORIAS)
+    except Exception:
+        # Un 500 haría que Telegram reintentara el mismo mensaje sin parar.
+        logger.exception("Error atendiendo el webhook de Telegram")
+        respuesta = None
+    return jsonify(respuesta or {}), 200
 
 
 @server.route("/salud")
@@ -201,42 +326,6 @@ def _pagina_validacion(titulo: str, mensaje: str, color: str) -> str:
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                       COMPONENTES REUTILIZABLES                           ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
-def crear_filtro_tiempo() -> dbc.Card:
-    return dbc.Card([
-        dbc.CardBody([
-            dbc.Row([
-                dbc.Col([
-                    html.I(className="fas fa-calendar-alt me-2 text-primary"),
-                    html.Strong("Filtrar Dashboard por Período:")
-                ], width="auto", className="d-flex align-items-center mb-2 mb-md-0"),
-                dbc.Col([
-                    dbc.Select(
-                        id="filtro-periodo",
-                        options=[
-                            {"label": "📅 Ciclo Actual", "value": "mes_actual"},
-                            {"label": "🗓️ Trimestre (3 ciclos)", "value": "trimestre_actual"},
-                            {"label": "📆 Año (12 ciclos)", "value": "anio_actual"},
-                            {"label": "⏳ Todo el Historial", "value": "todo"},
-                        ],
-                        value="mes_actual",
-                    )
-                ], xs=12, md=4),
-            ], align="center"),
-            html.Div(id="rango-activo", className="fw-bold text-primary small mt-2"),
-            html.Small(
-                [
-                    f"Un «mes» va del día {DIA_INICIO_CICLO} al "
-                    f"{DIA_INICIO_CICLO - 1} del mes siguiente, porque los "
-                    "sueldos entran a mitad de mes. ",
-                    "Afecta a los gráficos, al semáforo y al gasto del período; "
-                    "los saldos de cuentas y el patrimonio siempre muestran el "
-                    "estado actual.",
-                ],
-                className="text-muted d-block",
-            ),
-        ])
-    ], className="shadow-sm mb-4")
-
 # Nombres de mes en español: strftime("%b") depende del idioma del sistema y
 # en Render saldría en inglés.
 MESES_ABREV = ["ene", "feb", "mar", "abr", "may", "jun",
@@ -371,24 +460,19 @@ def df_presup_periodo(presup_data, rango) -> pd.DataFrame:
         return df.copy()
     return df[df["Mes_Anio"].astype(str).isin(etiquetas)].copy()
 
-def kpi_card(titulo: str, valor: str, subtitulo: str, icono: str, color: str) -> dbc.Card:
-    """Genera una tarjeta KPI con ícono y valor principal."""
-    return dbc.Card(
-        dbc.CardBody([
-            html.Div([
-                html.Div([
-                    html.I(className=f"fas {icono} fa-2x", style={"color": color}),
-                ], className="kpi-icon"),
-                html.Div([
-                    html.P(titulo, className="kpi-titulo text-muted mb-0"),
-                    html.H4(valor, className="kpi-valor fw-bold mb-0"),
-                    html.Small(subtitulo, className="text-muted"),
-                ]),
-            ], className="d-flex align-items-center gap-3"),
-        ]),
-        className="shadow-sm h-100 kpi-card",
-        # Propiedad CSS personalizada: styles.css la usa para el borde lateral
-        # y el tinte del círculo del icono, sin duplicar la paleta.
+def kpi_card(titulo: str, valor: str, subtitulo: str, icono: str, color: str) -> html.Div:
+    """Tarjeta KPI compacta: icono, cifra y una línea de contexto."""
+    return html.Div([
+        html.Div([
+            html.Span(html.I(className=f"fas {icono}"), className="kpi-icon"),
+            html.P(titulo, className="kpi-titulo"),
+        ], className="kpi-cabecera"),
+        html.H4(valor, className="kpi-valor"),
+        html.Small(subtitulo, className="kpi-sub"),
+    ],
+        className="kpi-card",
+        # Propiedad CSS personalizada: styles.css la usa para el acento y el
+        # tinte del icono, sin duplicar la paleta.
         style={"--kpi-color": color},
     )
 
@@ -407,6 +491,22 @@ def semaforo_badge(semaforo: str) -> html.Span:
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                            LAYOUT PRINCIPAL                               ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
+#
+# La app se maneja como una app de móvil: una barra arriba con lo justo, una
+# barra de pestañas abajo al alcance del pulgar y cinco vistas que se turnan.
+# Todas las vistas están SIEMPRE en la página (los callbacks necesitan sus
+# componentes); assets/app.js solo decide cuál se ve, sin ir al servidor.
+# En pantallas grandes la barra de pestañas pasa a ser un riel a la izquierda.
+
+VISTAS = [
+    # (id, icono, etiqueta)
+    ("inicio",      "fa-house",         "Inicio"),
+    ("movimientos", "fa-receipt",       "Movimientos"),
+    ("registrar",   "fa-plus",          "Registrar"),
+    ("cuentas",     "fa-credit-card",   "Cuentas"),
+    ("plan",        "fa-bullseye",      "Plan"),
+]
+
 
 def usuario_actual() -> str:
     """
@@ -419,546 +519,560 @@ def usuario_actual() -> str:
         return ""
 
 
-def crear_navbar(usuario: str = "") -> dbc.Navbar:
-    return dbc.Navbar(
-        dbc.Container([
-            dbc.NavbarBrand([
-                html.I(className="fas fa-wallet me-2"),
-                # En un <span> y no suelto: encogida, la hoja de estilos
-                # esconde el nombre y deja solo el icono.
-                html.Span("Finanzas JJ", className="marca-texto"),
-            ], className="fw-bold fs-4"),
-            # Solo se ve en móvil y con la cinta encogida (lo gobierna
-            # assets/navbar.js); devuelve la cinta a su tamaño normal.
-            html.Button(
-                html.I(className="fas fa-chevron-down"),
-                id="btn-expandir-navbar", type="button",
-                className="btn-expandir-navbar",
-                title="Mostrar el menú", **{"aria-label": "Mostrar el menú"},
-            ),
-            dbc.Nav([
-                dbc.NavItem(dbc.NavLink(
-                    [html.I(className="fas fa-chart-pie me-1"), "Dashboard"],
-                    href="#dashboard", external_link=True
-                )),
-                dbc.NavItem(dbc.NavLink(
-                    [html.I(className="fas fa-plus-circle me-1"), "Registrar"],
-                    href="#formulario", external_link=True
-                )),
-                dbc.NavItem(dbc.NavLink(
-                    [html.I(className="fas fa-list me-1"), "Historial"],
-                    href="#historial", external_link=True
-                )),
-                # NUEVO: Botón general de actualizar
-                dbc.NavItem(
-                    dbc.Button(
-                        [html.I(className="fas fa-sync-alt me-2"), "Actualizar Todo"],
-                        id="btn-refresh-global",
-                        color="success",
-                        className="ms-md-3 mt-2 mt-md-0 fw-bold",
-                        size="sm",
-                        n_clicks=0,
-                    ),
-                    className="d-flex align-items-center"
-                ),
-                # Quién está dentro y por dónde se sale. Un enlace normal, no un
-                # callback: cerrar sesión lo resuelve Flask borrando la cookie.
-                dbc.NavItem(
-                    dbc.NavLink(
-                        [html.I(className="fas fa-user-shield me-1"),
-                         html.Span(usuario or "Sesión", className="me-2"),
-                         html.I(className="fas fa-sign-out-alt me-1"),
-                         "Salir"],
-                        href="/salir", external_link=True, className="fw-bold",
-                    ),
-                    className="d-flex align-items-center",
-                ),
-            ], className="ms-auto", navbar=True),
-        ], fluid=True),
-        color="primary",
-        dark=True,
-        className="mb-4 shadow",
-        sticky="top",
+def segmentado(id_, opciones, valor, clase="") -> dbc.RadioItems:
+    """Grupo de botones excluyentes, al estilo de un selector de iOS."""
+    return dbc.RadioItems(
+        id=id_,
+        options=[{"label": o, "value": o} if isinstance(o, str) else o
+                 for o in opciones],
+        value=valor,
+        inline=True,
+        className=f"segmentado {clase}".strip(),
+        inputClassName="btn-check",
+        labelClassName="segmento",
+        labelCheckedClassName="activo",
     )
 
 
-def crear_tarjeta_validacion(usuario: str = "") -> dbc.Card:
+def boton_icono(id_, icono, titulo, **kwargs) -> html.Button:
+    return html.Button(html.I(className=f"fas {icono}"), id=id_, type="button",
+                       className="btn-icono", title=titulo, n_clicks=0,
+                       **{"aria-label": titulo}, **kwargs)
+
+
+def crear_barra_superior(usuario: str = "") -> html.Header:
+    """Saludo a la izquierda; tema, refrescar y salir a la derecha."""
+    inicial = (usuario or "?")[:1].upper()
+    return html.Header([
+        html.Div([
+            html.Div(inicial, className="avatar", **{"aria-hidden": "true"}),
+            html.Div([
+                html.Small("Finanzas JJ", className="marca"),
+                html.Strong(f"Hola, {usuario}" if usuario else "Hola"),
+            ], className="saludo"),
+        ], className="barra-izq"),
+        html.Div([
+            boton_icono("btn-tema", "fa-palette", "Cambiar tema"),
+            boton_icono("btn-refresh-global", "fa-rotate", "Actualizar todo"),
+            # Un enlace normal, no un callback: cerrar sesión lo resuelve
+            # Flask borrando la cookie.
+            html.A(html.I(className="fas fa-arrow-right-from-bracket"),
+                   href="/salir", className="btn-icono", title="Salir",
+                   **{"aria-label": "Salir"}),
+        ], className="barra-der"),
+    ], className="barra-superior")
+
+
+def crear_barra_pestanas() -> html.Nav:
+    """Las cinco vistas. La del medio (Registrar) va resaltada."""
+    return html.Nav([
+        html.Button([
+            html.Span(html.I(className=f"fas {icono}"), className="tab-icono"),
+            html.Span(etiqueta, className="tab-texto"),
+        ], type="button", className=f"tab tab-{vista}", **{"data-tab": vista})
+        for vista, icono, etiqueta in VISTAS
+    ], className="barra-pestanas", **{"aria-label": "Secciones"})
+
+
+def tarjeta(titulo, cuerpo, icono=None, id_=None, extra=None, clase="") -> html.Section:
+    """Bloque base de la interfaz: cabecera corta y contenido."""
+    cabecera = html.Div([
+        html.Div([
+            html.I(className=f"fas {icono}") if icono else None,
+            html.Span(titulo, className="bloque-titulo-texto"),
+        ], className="bloque-titulo"),
+        html.Div(extra, className="bloque-extra") if extra is not None else None,
+    ], className="bloque-cabecera")
+    props = {"id": id_} if id_ else {}
+    return html.Section([cabecera, html.Div(cuerpo, className="bloque-cuerpo")],
+                        className=f"bloque {clase}".strip(), **props)
+
+
+def campo(etiqueta, control, html_for=None, clase="") -> html.Div:
+    return html.Div([dbc.Label(etiqueta, html_for=html_for, className="campo-etiqueta"),
+                     control], className=f"campo {clase}".strip())
+
+
+# ── Inicio ───────────────────────────────────────────────────────────────────
+
+def crear_tarjeta_validacion(usuario: str = "") -> html.Section:
     """Permite validar los gastos de ayer sin salir de la app."""
-    return dbc.Card([
-        dbc.CardHeader([
-            html.I(className="fas fa-clipboard-check me-2 text-success"),
-            html.Strong("Validación diaria "),
-            html.Span(id="fecha-validacion", className="text-muted fw-normal"),
-        ]),
-        dbc.CardBody([
+    return tarjeta(
+        [html.Span("Validación diaria "),
+         html.Span(id="fecha-validacion", className="tenue")],
+        [
             dbc.Alert(id="alerta-validacion", is_open=False, dismissable=True,
                       className="mb-3"),
             html.Div(id="resumen-validacion"),
-            dbc.Row([
-                dbc.Col([
-                    dbc.Label("¿Quién valida?", html_for="inp-validador"),
-                    dbc.Select(
-                        id="inp-validador",
-                        options=[{"label": r, "value": r} for r in RESPONSABLES],
-                        # Quien ha iniciado sesión valida en su nombre: así una
-                        # validación no se le atribuye al otro por despiste.
-                        value=usuario if usuario in RESPONSABLES else RESPONSABLES[0],
-                    ),
-                ], xs=12, md=4),
-                dbc.Col([
-                    dbc.Label("\u00a0", className="d-none d-md-block"),
-                    html.Div([
-                        dbc.Button([html.I(className="fas fa-check me-2"),
-                                    "Sí, está completo"],
-                                   id="btn-validar-ok", color="success",
-                                   className="me-2 mb-2", n_clicks=0),
-                        dbc.Button([html.I(className="fas fa-pen me-2"),
-                                    "Faltan gastos"],
-                                   id="btn-validar-faltan", color="warning",
-                                   className="mb-2", n_clicks=0),
-                    ]),
-                ], xs=12, md=8),
-            ], align="end", id="controles-validacion"),
-        ]),
-    ], className="shadow-sm mb-4", id="validacion")
+            html.Div([
+                campo("¿Quién valida?",
+                      # Quien ha iniciado sesión valida en su nombre: así una
+                      # validación no se le atribuye al otro por despiste.
+                      segmentado("inp-validador", RESPONSABLES,
+                                 usuario if usuario in RESPONSABLES else RESPONSABLES[0])),
+                html.Div([
+                    dbc.Button([html.I(className="fas fa-check me-2"), "Sí, está completo"],
+                               id="btn-validar-ok", color="success", n_clicks=0,
+                               className="flex-fill"),
+                    dbc.Button([html.I(className="fas fa-pen me-2"), "Faltan gastos"],
+                               id="btn-validar-faltan", color="warning", n_clicks=0,
+                               className="flex-fill"),
+                ], className="fila-botones"),
+            ], id="controles-validacion", className="mt-3"),
+        ],
+        icono="fa-clipboard-check", id_="validacion",
+    )
 
 
-def crear_seccion_kpis() -> html.Div:
+def crear_vista_inicio(usuario: str = "") -> html.Div:
     return html.Div([
-        html.H5([html.I(className="fas fa-tachometer-alt me-2"), "DASHBOARD"],
-                className="text-primary fw-bold mb-3", id="dashboard"),
-        dbc.Row(id="kpi-row", className="g-3 mb-4"),
-    ])
+        # Lo primero que se ve: cuánto tienes de verdad.
+        html.Div(id="hero-patrimonio", className="hero"),
+
+        html.Div(id="resumen-tarjetas-inicio"),
+
+        html.Div([
+            segmentado("filtro-periodo", [
+                {"label": "Ciclo", "value": "mes_actual"},
+                {"label": "Trimestre", "value": "trimestre_actual"},
+                {"label": "Año", "value": "anio_actual"},
+                {"label": "Todo", "value": "todo"},
+            ], "mes_actual", "segmentado-periodo"),
+            html.Div(id="rango-activo", className="rango-activo"),
+            html.Small(
+                f"Un «mes» va del día {DIA_INICIO_CICLO} al {DIA_INICIO_CICLO - 1} "
+                "del siguiente, porque los sueldos entran a mitad de mes. Los "
+                "saldos siempre muestran el estado actual.",
+                className="tenue d-block"),
+        ], className="periodo", id="dashboard"),
+
+        html.Div(dbc.Row(id="kpi-row", className="g-2 g-md-3"), className="kpis"),
+
+        crear_tarjeta_validacion(usuario),
+
+        dbc.Row([
+            dbc.Col(tarjeta(
+                [html.Span("Ingresos vs. egresos "),
+                 html.Span(id="periodo-barras", className="tenue")],
+                dcc.Graph(id="grafico-ing-vs-egr",
+                          config={"displayModeBar": False, "responsive": True}),
+                icono="fa-chart-column"), xs=12, lg=7),
+            dbc.Col(tarjeta(
+                [html.Span("Gastos por categoría "),
+                 html.Span(id="periodo-donut", className="tenue")],
+                dcc.Graph(id="grafico-donut",
+                          config={"displayModeBar": False, "responsive": True}),
+                icono="fa-chart-pie"), xs=12, lg=5),
+        ], className="g-3"),
+    ], id="vista-inicio", className="vista")
 
 
-def crear_formulario(usuario: str = "") -> dbc.Card:
-    """Formulario de registro de transacciones — optimizado para móvil."""
-    return dbc.Card([
-        dbc.CardHeader([
-            html.I(className="fas fa-plus-circle me-2 text-success"),
-            html.Strong("Registrar Nueva Transacción"),
-        ]),
-        dbc.CardBody([
-            # Alerta de feedback
-            dbc.Alert(id="alerta-formulario", is_open=False, dismissable=True, className="mb-3"),
+# ── Registrar ────────────────────────────────────────────────────────────────
 
-            # ── Lectura automática de facturas ────────────────────────────
-            dcc.Upload(
-                id="subir-factura",
-                children=html.Div([
-                    html.I(className="fas fa-camera fa-lg me-2 text-primary"),
-                    html.Span("Sube la foto del ticket o recibo ", className="fw-bold"),
-                    html.Span("(o arrástralo aquí)", className="text-muted"),
-                ]),
-                className="zona-factura mb-2",
-                multiple=False,
-                accept="image/*,application/pdf",
-            ),
-            dcc.Loading(
-                html.Div(id="alerta-factura"),
-                type="dot", color="#2ecc71",
-            ),
+def crear_formulario(usuario: str = "") -> html.Section:
+    """Registro de transacciones, pensado para hacerlo con una mano."""
+    return tarjeta("Nueva transacción", [
+        dbc.Alert(id="alerta-formulario", is_open=False, dismissable=True, className="mb-3"),
 
-            dbc.Row([
-                # Fila 1: Fecha y Responsable
-                dbc.Col([
-                    dbc.Label("📅 Fecha", html_for="inp-fecha"),
-                    dbc.Input(
-                        id="inp-fecha", type="date",
-                        value=datetime.now().strftime("%Y-%m-%d"),
-                        className="mb-3",
-                    ),
-                ], xs=12, sm=6),
-                dbc.Col([
-                    dbc.Label("👤 Responsable", html_for="inp-responsable"),
-                    dbc.Select(
-                        id="inp-responsable",
-                        options=[{"label": r, "value": r} for r in RESPONSABLES],
-                        # Por defecto, quien está dentro (se puede cambiar).
-                        value=usuario if usuario in RESPONSABLES else RESPONSABLES[0],
-                        className="mb-3",
-                    ),
-                ], xs=12, sm=6),
+        segmentado("inp-tipo", TIPOS, "Egreso", "segmentado-tipo"),
 
-                # Fila 2: Tipo y Cuenta Origen
-                dbc.Col([
-                    dbc.Label("🔄 Tipo", html_for="inp-tipo"),
-                    dbc.Select(
-                        id="inp-tipo",
-                        options=[{"label": t, "value": t} for t in TIPOS],
-                        value="Egreso",
-                        className="mb-3",
-                    ),
-                ], xs=12, sm=6),
-                dbc.Col([
-                    dbc.Label("🏦 Cuenta / Tarjeta", html_for="inp-cuenta"),
-                    dbc.Select(
-                        id="inp-cuenta",
-                        # Las opciones las rellena el callback `actualizar_cuentas`
-                        # desde el store. Antes se llamaba dos veces a la API de
-                        # Google Sheets al importar el módulo.
-                        options=[],
-                        className="mb-3",
-                    ),
-                ], xs=12, sm=6),
+        # El monto, grande y primero: es lo único que siempre cambia.
+        html.Div([
+            html.Span("RD$", className="monto-prefijo"),
+            dbc.Input(id="inp-monto", type="number", inputmode="decimal",
+                      placeholder="0.00", min=0, step=0.01,
+                      className="monto-input", autoComplete="off"),
+        ], className="monto-grande"),
 
-                # Fila 3: Categoría y Subcategoría
-                dbc.Col([
-                    dbc.Label("📁 Categoría", html_for="inp-categoria"),
-                    dbc.Select(
-                        id="inp-categoria",
-                        options=[{"label": c, "value": c} for c in CATEGORIAS["Egreso"]],
-                        className="mb-3",
-                    ),
-                ], xs=12, sm=6),
-                # Dos campos que se turnan según el Tipo (los alterna
-                # `alternar_campo_destino`). En una transferencia el destino no
-                # puede ser texto libre: tiene que coincidir letra por letra con
-                # una cuenta registrada o el saldo destino no se actualiza, y
-                # escribirlo a mano es pedir una errata.
-                dbc.Col([
-                    html.Div([
-                        dbc.Label("🔖 Subcategoría (opcional)",
-                                  html_for="inp-subcategoria"),
-                        dbc.Input(
-                            id="inp-subcategoria", type="text",
-                            placeholder="Ej: Supermercado, Gasolina...",
-                            className="mb-3",
-                        ),
-                    ], id="campo-subcategoria"),
-                    html.Div([
-                        dbc.Label("🏦 Cuenta destino", html_for="inp-destino"),
-                        dbc.Select(
-                            id="inp-destino", options=[],
-                            placeholder="¿A qué cuenta entra el dinero?",
-                            className="mb-3",
-                        ),
-                    ], id="campo-destino", style={"display": "none"}),
-                ], xs=12, sm=6),
-
-                # Fila 4: Monto y Detalle
-                dbc.Col([
-                    dbc.Label("💵 Monto (RD$)", html_for="inp-monto"),
-                    dbc.InputGroup([
-                        dbc.InputGroupText("$"),
-                        dbc.Input(
-                            id="inp-monto", type="number",
-                            placeholder="0.00", min=0, step=0.01,
-                            className="",
-                        ),
-                    ], className="mb-3"),
-                ], xs=12, sm=6),
-                dbc.Col([
-                    dbc.Label("📝 Detalle / Descripción", html_for="inp-detalle"),
-                    dbc.Input(
-                        id="inp-detalle", type="text",
-                        placeholder="Descripción breve...",
-                        className="mb-3",
-                    ),
-                ], xs=12, sm=6),
+        # ── Lectura automática de facturas ────────────────────────────────
+        dcc.Upload(
+            id="subir-factura",
+            children=html.Div([
+                html.I(className="fas fa-camera me-2"),
+                html.Span("Escanear factura", className="fw-bold"),
+                html.Span(" · foto o PDF", className="tenue"),
             ]),
+            className="zona-factura",
+            multiple=False,
+            accept="image/*,application/pdf",
+        ),
+        dcc.Loading(html.Div(id="alerta-factura"), type="dot",
+                    color="var(--jj-primario)"),
 
-            # Campo oculto para ID de edición
-            dcc.Store(id="store-id-edicion"),
+        dbc.Row([
+            dbc.Col(campo("Categoría", dbc.Select(
+                id="inp-categoria",
+                options=[{"label": c, "value": c} for c in CATEGORIAS["Egreso"]],
+            ), "inp-categoria"), xs=12, sm=6),
+            dbc.Col(campo("Cuenta / tarjeta", dbc.Select(
+                id="inp-cuenta",
+                # Las opciones las rellena `actualizar_cuentas` desde el store.
+                options=[], placeholder="¿Con qué cuenta?",
+            ), "inp-cuenta"), xs=12, sm=6),
+            # Dos campos que se turnan según el Tipo (los alterna
+            # `alternar_campo_destino`). En una transferencia el destino no
+            # puede ser texto libre: tiene que coincidir letra por letra con
+            # una cuenta registrada o el saldo destino no se actualiza.
+            dbc.Col([
+                html.Div(campo("Subcategoría (opcional)", dbc.Input(
+                    id="inp-subcategoria", type="text",
+                    placeholder="Supermercado, gasolina…",
+                ), "inp-subcategoria"), id="campo-subcategoria"),
+                html.Div(campo("Cuenta destino", dbc.Select(
+                    id="inp-destino", options=[],
+                    placeholder="¿A qué cuenta entra el dinero?",
+                ), "inp-destino"), id="campo-destino", style={"display": "none"}),
+            ], xs=12, sm=6),
+            dbc.Col(campo("Detalle", dbc.Input(
+                id="inp-detalle", type="text", placeholder="Descripción breve…",
+            ), "inp-detalle"), xs=12, sm=6),
+            dbc.Col(campo("Fecha", dbc.Input(
+                id="inp-fecha", type="date",
+                value=datetime.now().strftime("%Y-%m-%d"),
+            ), "inp-fecha"), xs=12, sm=6),
+            dbc.Col(campo("Responsable", segmentado(
+                "inp-responsable", RESPONSABLES,
+                # Por defecto, quien está dentro (se puede cambiar).
+                usuario if usuario in RESPONSABLES else RESPONSABLES[0],
+            )), xs=12, sm=6),
+        ], className="g-0 gx-sm-3"),
 
-            dbc.Row([
-                dbc.Col([
-                    dbc.Button(
-                        BTN_GUARDAR_TXT,
-                        id="btn-guardar",
-                        color="success",
-                        size="lg",
-                        className="w-100",
-                        n_clicks=0,
-                    ),
-                ], xs=12, sm=8, className="mx-auto"),
-            ]),
+        # Campo oculto para ID de edición
+        dcc.Store(id="store-id-edicion"),
+
+        dbc.Button(BTN_GUARDAR_TXT, id="btn-guardar", color="primary", size="lg",
+                   className="w-100 btn-principal", n_clicks=0),
+    ], icono="fa-pen-to-square", id_="formulario")
+
+
+def crear_guia_registro() -> html.Details:
+    return html.Details([
+        html.Summary([html.I(className="fas fa-lightbulb me-2"), "¿Cómo registro cada cosa?"]),
+        html.Ul([
+            html.Li([html.B("Compra con tarjeta: "), "Egreso, cuenta = la tarjeta."]),
+            html.Li([html.B("Pago de tarjeta: "), "Transferencia, categoría «Pago TC», "
+                     "cuenta = el banco y destino = la tarjeta. Baja la deuda y "
+                     "cuenta como gasto en «Deudas»."]),
+            html.Li([html.B("Ahorro: "), "Transferencia del banco al fondo."]),
+            html.Li([html.B("Desde Telegram: "), html.Code("/gasto 450 super con TC Qik")]),
         ]),
-    ], className="shadow-sm mb-4", id="formulario")
+    ], className="guia")
 
 
-def crear_tabla_historial() -> dbc.Card:
-    return dbc.Card([
-        dbc.CardHeader([
-            dbc.Row([
-                dbc.Col([
-                    html.I(className="fas fa-history me-2"),
-                    html.Strong("Historial de Transacciones"),
-                ], xs=12, md=6),
-                dbc.Col([
-                    dbc.Button(
-                        [html.I(className="fas fa-sync-alt me-1"), "Actualizar"],
-                        id="btn-refresh",
-                        color="outline-primary",
-                        size="sm",
-                        n_clicks=0,
-                        className="float-end",
-                    ),
-                ], xs=12, md=6),
-            ], align="center"),
-        ]),
-        dbc.CardBody([
-            dbc.Alert(id="alerta-tabla", is_open=False, dismissable=True, className="mb-3"),
-            dbc.Row([
-                dbc.Col([
-                    dbc.Select(
-                        id="filtro-tipo",
-                        options=[
-                            {"label": "Todos los tipos", "value": ""},
-                            *[{"label": t, "value": t} for t in TIPOS],
-                        ],
-                        value="",
-                        className="mb-3",
-                    ),
-                ], xs=12, sm=4),
-                dbc.Col([
-                    dbc.Select(
-                        id="filtro-responsable",
-                        options=[
-                            {"label": "Todos", "value": ""},
-                            *[{"label": r, "value": r} for r in RESPONSABLES],
-                        ],
-                        value="",
-                        className="mb-3",
-                    ),
-                ], xs=12, sm=4),
-                dbc.Col([
-                    dbc.Input(
-                        id="filtro-busqueda",
-                        type="text",
-                        placeholder="🔍 Buscar...",
-                        className="mb-3",
-                    ),
-                ], xs=12, sm=4),
-            ]),
-            dash_table.DataTable(
-                id="tabla-transacciones",
-                columns=[
-                    {"name": "ID",           "id": "ID_Tx",        "deletable": False},
-                    {"name": "Fecha",        "id": "Fecha",        "deletable": False},
-                    {"name": "Responsable",  "id": "Responsable",  "deletable": False},
-                    {"name": "Tipo",         "id": "Tipo",         "deletable": False},
-                    {"name": "Categoría",    "id": "Categoria",    "deletable": False},
-                    {"name": "Subcategoría", "id": "Subcategoria", "deletable": False},
-                    {"name": "Cuenta",       "id": "Cuenta_Origen","deletable": False},
-                    {"name": "Detalle",      "id": "Detalle",      "deletable": False},
-                    # numeric + format: si el monto se guarda como texto con
-                    # separador de miles, la columna se ordena alfabéticamente
-                    # ("9.00" quedaría por encima de "1,000.00").
-                    {"name": "Monto (RD$)",  "id": "Monto",        "deletable": False,
-                     "type": "numeric",
-                     "format": Format(group=Group.yes, precision=2, scheme=Scheme.fixed)},
-                ],
-                data=[],
-                page_size=15,
-                page_action="native",
-                sort_action="native",
-                filter_action="none",
-                row_selectable="single",
-                selected_rows=[],
-                style_table={"overflowX": "auto"},
-                style_header={
-                    "backgroundColor": "#2c3e50",
-                    "color": "white",
-                    "fontWeight": "bold",
-                    "fontSize": "13px",
-                },
-                style_cell={
-                    "fontSize": "13px",
-                    "padding": "8px",
-                    "textAlign": "left",
-                    "fontFamily": "Nunito, sans-serif",
-                },
-                style_data_conditional=[
-                    {"if": {"row_index": "odd"},
-                     "backgroundColor": "#f8f9fa"},
-                    {"if": {"filter_query": '{Tipo} = "Ingreso"'},
-                     "color": "#27ae60", "fontWeight": "600"},
-                    {"if": {"filter_query": '{Tipo} = "Egreso"'},
-                     "color": "#e74c3c"},
-                    {"if": {"filter_query": '{Tipo} = "Transferencia"'},
-                     "color": "#2980b9"},
-                ],
-                style_as_list_view=True,
-            ),
-            # Botones de acción (Editar / Eliminar)
-            dbc.Row([
-                dbc.Col([
-                    dbc.Button(
-                        [html.I(className="fas fa-edit me-1"), "Editar Seleccionada"],
-                        id="btn-editar",
-                        color="warning",
-                        size="sm",
-                        className="me-2",
-                        n_clicks=0,
-                        disabled=True,
-                    ),
-                    dbc.Button(
-                        [html.I(className="fas fa-trash me-1"), "Eliminar Seleccionada"],
-                        id="btn-eliminar",
-                        color="danger",
-                        size="sm",
-                        n_clicks=0,
-                        disabled=True,
-                    ),
-                ], className="mt-3"),
-            ]),
-        ]),
-    ], className="shadow-sm mb-4", id="historial")
-
-
-def crear_seccion_graficos() -> html.Div:
+def crear_vista_registrar(usuario: str = "") -> html.Div:
     return html.Div([
-        html.H5([html.I(className="fas fa-chart-area me-2"), "ANÁLISIS Y PRESUPUESTO"],
-                className="text-primary fw-bold mb-3"),
-        dbc.Row([
-            # Gráfico barras apiladas
-            dbc.Col([
-                dbc.Card([
-                    dbc.CardHeader([
-                        html.I(className="fas fa-chart-bar me-2"),
-                        "Ingresos vs. Egresos por Ciclo ",
-                        html.Span(id="periodo-barras", className="text-muted fw-normal"),
-                    ]),
-                    dbc.CardBody([
-                        dcc.Graph(id="grafico-ing-vs-egr", config={"displayModeBar": False}),
-                    ]),
-                ], className="shadow-sm h-100"),
-            ], xs=12, lg=7, className="mb-4"),
+        crear_formulario(usuario),
+        crear_guia_registro(),
+    ], id="vista-registrar", className="vista vista-estrecha")
 
-            # Gráfico donut
-            dbc.Col([
-                dbc.Card([
-                    dbc.CardHeader([
-                        html.I(className="fas fa-chart-pie me-2"),
-                        "Gastos por Categoría ",
-                        html.Span(id="periodo-donut", className="text-muted fw-normal"),
-                    ]),
-                    dbc.CardBody([
-                        dcc.Graph(id="grafico-donut", config={"displayModeBar": False}),
-                    ]),
-                ], className="shadow-sm h-100"),
-            ], xs=12, lg=5, className="mb-4"),
-        ]),
 
-        # Presupuesto vs. Realidad (Semáforo)
-        dbc.Card([
-            dbc.CardHeader([
-                html.I(className="fas fa-traffic-light me-2"),
-                "Presupuesto vs. Realidad — Semáforo ",
-                html.Span(id="periodo-semaforo", className="text-muted fw-normal"),
-            ]),
-            dbc.CardBody([
-                html.Div(id="tabla-presupuesto-semaforo"),
-            ]),
-        ], className="shadow-sm mb-4"),
+# ── Movimientos ──────────────────────────────────────────────────────────────
 
-        # Patrimonio y deudas
-        dbc.Row([
-            dbc.Col([
-                dbc.Card([
-                    dbc.CardHeader([
-                        html.I(className="fas fa-piggy-bank me-2"), "Estado Patrimonial"
-                    ]),
-                    dbc.CardBody([html.Div(id="tabla-patrimonio")]),
-                ], className="shadow-sm"),
-            ], xs=12, md=6, className="mb-4"),
-            dbc.Col([
-                dbc.Card([
-                    dbc.CardHeader([
-                        html.I(className="fas fa-credit-card me-2"), "Deudas y Pasivos"
-                    ]),
-                    dbc.CardBody([html.Div(id="tabla-pasivos")]),
-                ], className="shadow-sm"),
-            ], xs=12, md=6, className="mb-4"),
-        ]),
-    ])
-#15 modificar presupuesto mensual
-def crear_formulario_presupuesto() -> dbc.Card:
-    return dbc.Card([
-        dbc.CardHeader([
-            html.I(className="fas fa-sliders-h me-2 text-primary"),
-            html.Strong("Modificar Presupuesto y Topes")
-        ]),
-        dbc.CardBody([
-            dbc.Alert(id="alerta-presupuesto", is_open=False, dismissable=True, className="mb-3"),
+def crear_tabla_historial() -> html.Section:
+    return tarjeta("Historial", [
+        dbc.Alert(id="alerta-tabla", is_open=False, dismissable=True, className="mb-3"),
+        dbc.Input(id="filtro-busqueda", type="search",
+                  placeholder="Buscar comercio, categoría, monto…",
+                  className="buscador"),
+        html.Div([
+            segmentado("filtro-tipo", [{"label": "Todo", "value": ""}] + TIPOS, ""),
+            segmentado("filtro-responsable",
+                       [{"label": "Ambos", "value": ""}] + RESPONSABLES, ""),
+        ], className="filtros"),
+        dash_table.DataTable(
+            id="tabla-transacciones",
+            columns=[
+                {"name": "ID",           "id": "ID_Tx"},
+                {"name": "Fecha",        "id": "Fecha"},
+                {"name": "Quién",        "id": "Responsable"},
+                {"name": "Tipo",         "id": "Tipo"},
+                {"name": "Categoría",    "id": "Categoria"},
+                {"name": "Subcategoría", "id": "Subcategoria"},
+                {"name": "Cuenta",       "id": "Cuenta_Origen"},
+                {"name": "Detalle",      "id": "Detalle"},
+                # numeric + format: si el monto se guarda como texto con
+                # separador de miles, la columna se ordena alfabéticamente
+                # ("9.00" quedaría por encima de "1,000.00").
+                {"name": "Monto",        "id": "Monto",
+                 "type": "numeric",
+                 "format": Format(group=Group.yes, precision=2, scheme=Scheme.fixed)},
+            ],
+            data=[],
+            page_size=15,
+            page_action="native",
+            sort_action="native",
+            filter_action="none",
+            row_selectable="single",
+            selected_rows=[],
+            # Los colores son variables del tema: la tabla cambia con él.
+            style_table={"overflowX": "auto"},
+            style_header={
+                "backgroundColor": "var(--jj-superficie-2)",
+                "color": "var(--jj-tenue)",
+                "fontWeight": "700",
+                "fontSize": "11px",
+                "textTransform": "uppercase",
+                "letterSpacing": "0.04em",
+                "border": "none",
+                "borderBottom": "1px solid var(--jj-borde)",
+            },
+            style_cell={
+                "fontSize": "13px",
+                "padding": "10px 8px",
+                "textAlign": "left",
+                "fontFamily": "var(--jj-fuente)",
+                "backgroundColor": "var(--jj-superficie)",
+                "color": "var(--jj-texto)",
+                "border": "none",
+                "borderBottom": "1px solid var(--jj-borde)",
+                "maxWidth": "220px",
+                "overflow": "hidden",
+                "textOverflow": "ellipsis",
+            },
+            style_cell_conditional=[
+                {"if": {"column_id": "Monto"}, "textAlign": "right",
+                 "fontWeight": "700"},
+            ],
+            style_data_conditional=[
+                {"if": {"filter_query": '{Tipo} = "Ingreso"', "column_id": "Monto"},
+                 "color": "var(--jj-ok)"},
+                {"if": {"filter_query": '{Tipo} = "Egreso"', "column_id": "Monto"},
+                 "color": "var(--jj-bad)"},
+                {"if": {"filter_query": '{Tipo} = "Transferencia"', "column_id": "Monto"},
+                 "color": "var(--jj-primario)"},
+                {"if": {"state": "selected"},
+                 "backgroundColor": "var(--jj-seleccion)",
+                 "border": "none", "borderBottom": "1px solid var(--jj-borde)"},
+            ],
+            style_as_list_view=True,
+        ),
+        html.Div([
+            dbc.Button([html.I(className="fas fa-pen me-2"), "Editar"],
+                       id="btn-editar", color="secondary", n_clicks=0,
+                       disabled=True, className="flex-fill"),
+            dbc.Button([html.I(className="fas fa-trash me-2"), "Eliminar"],
+                       id="btn-eliminar", color="danger", outline=True,
+                       n_clicks=0, disabled=True, className="flex-fill"),
+        ], className="fila-botones mt-3"),
+        html.Small("Toca el círculo de una fila para editarla o eliminarla.",
+                   className="tenue d-block mt-2"),
+    ], icono="fa-receipt", id_="historial",
+        extra=html.Button([html.I(className="fas fa-rotate me-1"), "Actualizar"],
+                          id="btn-refresh", n_clicks=0, type="button",
+                          className="btn-chip"))
+
+
+def crear_vista_movimientos() -> html.Div:
+    return html.Div([crear_tabla_historial()], id="vista-movimientos", className="vista")
+
+
+# ── Cuentas y tarjetas ───────────────────────────────────────────────────────
+
+def _numero(id_, placeholder="0.00", **kwargs) -> dbc.Input:
+    return dbc.Input(id=id_, type="number", inputmode="decimal", min=0, step=0.01,
+                     placeholder=placeholder, **kwargs)
+
+
+def _dia(id_, placeholder) -> dbc.Input:
+    return dbc.Input(id=id_, type="number", inputmode="numeric", min=1, max=31,
+                     step=1, placeholder=placeholder)
+
+
+def crear_gestion_cuentas() -> html.Section:
+    """Las cuatro operaciones sobre cuentas, plegadas para no abrumar."""
+    return tarjeta("Gestionar", dbc.Accordion([
+        dbc.AccordionItem([
+            dbc.Alert(id="alerta-tc", is_open=False, dismissable=True, className="mb-3"),
+            campo("Tarjeta", dbc.Select(id="inp-tc-sel", options=[],
+                                        placeholder="Elige una tarjeta"), "inp-tc-sel"),
             dbc.Row([
-                dbc.Col([
-                    dbc.Label("Categoría", html_for="inp-pres-cat"),
-                    dbc.Select(
-                        id="inp-pres-cat",
-                        options=[{"label": c, "value": c} for c in CATEGORIAS["Egreso"]],
-                        className="mb-3",
-                    ),
-                ], xs=12, md=4),
-                dbc.Col([
-                    dbc.Label("Presupuesto Asignado (RD$)", html_for="inp-pres-monto"),
-                    dbc.Input(id="inp-pres-monto", type="number", min=0, step=0.01, placeholder="0.00", className="mb-3"),
-                ], xs=12, md=4),
-                dbc.Col([
-                    dbc.Label("Tope de Ingresos (%)", html_for="inp-pres-porc"),
-                    dbc.InputGroup([
-                        dbc.Input(id="inp-pres-porc", type="number", min=0, max=100, step=0.1, placeholder="Ej: 15"),
-                        dbc.InputGroupText("%")
-                    ], className="mb-3")
-                ], xs=12, md=4),
-            ]),
-            dbc.Button(
-                [html.I(className="fas fa-save me-2"), "Actualizar Presupuesto"], 
-                id="btn-guardar-presupuesto", color="primary", className="w-100"
-            )
-        ])
-    ], className="shadow-sm mb-4", id="config-presupuesto")
-#16 generar filas presupuesto mensual
+                dbc.Col(campo("Límite de crédito", _numero("inp-tc-limite"),
+                              "inp-tc-limite"), xs=6),
+                dbc.Col(campo("Disponible hoy", _numero("inp-tc-disponible"),
+                              "inp-tc-disponible"), xs=6),
+                dbc.Col(campo("Día de corte", _dia("inp-tc-corte", "Ej: 5"),
+                              "inp-tc-corte"), xs=6),
+                dbc.Col(campo("Día límite de pago", _dia("inp-tc-limite-pago", "Ej: 28"),
+                              "inp-tc-limite-pago"), xs=6),
+            ], className="g-2"),
+            html.Small("Con límite y disponible, la deuda es límite − disponible "
+                       "(lo que dice el banco). Con los dos días, Telegram avisa "
+                       "2 días antes del corte y cada día hasta que la pagues.",
+                       className="tenue d-block mb-3"),
+            html.Div([
+                dbc.Button([html.I(className="fas fa-floppy-disk me-2"), "Guardar"],
+                           id="btn-tc-guardar", color="primary", n_clicks=0,
+                           className="flex-fill"),
+                dbc.Button([html.I(className="fas fa-circle-check me-2"), "Ya la pagué"],
+                           id="btn-tc-pagada", color="success", outline=True,
+                           n_clicks=0, className="flex-fill"),
+            ], className="fila-botones"),
+        ], title="Actualizar tarjeta de crédito", item_id="acc-tc"),
+
+        dbc.AccordionItem([
+            dbc.Alert(id="alerta-pat", is_open=False, dismissable=True, className="mb-3"),
+            campo("Cuenta", dbc.Select(id="inp-pat-cuenta", options=[],
+                                       placeholder="Elige una cuenta"), "inp-pat-cuenta"),
+            html.Div(id="pat-saldo-actual", className="tenue mb-2"),
+            campo("Saldo real hoy (lo que dice el banco)",
+                  _numero("inp-pat-saldo"), "inp-pat-saldo"),
+            html.Small("La app ajusta el saldo inicial para que cuadre con el "
+                       "real; el historial de movimientos no se toca.",
+                       className="tenue d-block mb-3"),
+            dbc.Button([html.I(className="fas fa-scale-balanced me-2"), "Cuadrar saldo"],
+                       id="btn-pat-guardar", color="primary", n_clicks=0,
+                       className="w-100"),
+        ], title="Actualizar patrimonio", item_id="acc-pat"),
+
+        dbc.AccordionItem([
+            dbc.Alert(id="alerta-nc", is_open=False, dismissable=True, className="mb-3"),
+            campo("Nombre", dbc.Input(id="inp-nc-nombre", type="text",
+                                      placeholder="Ej: TC Popular Visa"), "inp-nc-nombre"),
+            campo("Tipo", dbc.Select(
+                id="inp-nc-tipo", value="Tarjeta de Crédito",
+                options=[{"label": t, "value": t} for t in TIPOS_CUENTA]), "inp-nc-tipo"),
+            html.Div(campo("Saldo actual", _numero("inp-nc-saldo"), "inp-nc-saldo",
+                           ), id="nc-campo-saldo"),
+            html.Div(dbc.Row([
+                dbc.Col(campo("Límite de crédito", _numero("inp-nc-limite"),
+                              "inp-nc-limite"), xs=6),
+                dbc.Col(campo("Disponible hoy", _numero("inp-nc-disponible"),
+                              "inp-nc-disponible"), xs=6),
+                dbc.Col(campo("Día de corte", _dia("inp-nc-corte", "Ej: 5"),
+                              "inp-nc-corte"), xs=6),
+                dbc.Col(campo("Día límite de pago", _dia("inp-nc-limite-pago", "Ej: 28"),
+                              "inp-nc-limite-pago"), xs=6),
+            ], className="g-2"), id="nc-campos-tc"),
+            dbc.Button([html.I(className="fas fa-plus me-2"), "Agregar"],
+                       id="btn-nc-guardar", color="primary", n_clicks=0,
+                       className="w-100 mt-2"),
+        ], title="Agregar cuenta o tarjeta", item_id="acc-nueva"),
+
+        dbc.AccordionItem([
+            dbc.Alert(id="alerta-del", is_open=False, dismissable=True, className="mb-3"),
+            campo("Cuenta o tarjeta", dbc.Select(id="inp-del-cuenta", options=[],
+                                                 placeholder="Elige cuál quitar"),
+                  "inp-del-cuenta"),
+            dbc.Button([html.I(className="fas fa-trash me-2"), "Quitar"],
+                       id="btn-del-cuenta", color="danger", outline=True,
+                       n_clicks=0, className="w-100"),
+        ], title="Quitar cuenta o tarjeta", item_id="acc-quitar"),
+    ], start_collapsed=True, flush=True, className="acordeon"),
+        icono="fa-sliders")
+
+
+def crear_vista_cuentas() -> html.Div:
+    return html.Div([
+        tarjeta("Tarjetas de crédito", html.Div(id="lista-tarjetas"),
+                icono="fa-credit-card"),
+        crear_gestion_cuentas(),
+        dbc.Row([
+            dbc.Col(tarjeta("Estado patrimonial", html.Div(id="tabla-patrimonio"),
+                            icono="fa-piggy-bank"), xs=12, lg=6),
+            dbc.Col(tarjeta("Deudas y pasivos", html.Div(id="tabla-pasivos"),
+                            icono="fa-file-invoice-dollar"), xs=12, lg=6),
+        ], className="g-3"),
+    ], id="vista-cuentas", className="vista")
+
+
+# ── Plan (presupuesto) ───────────────────────────────────────────────────────
+
+def crear_formulario_presupuesto() -> html.Section:
+    return tarjeta("Ajustar presupuesto del ciclo", [
+        dbc.Alert(id="alerta-presupuesto", is_open=False, dismissable=True, className="mb-3"),
+        campo("Categoría", dbc.Select(
+            id="inp-pres-cat",
+            options=[{"label": c, "value": c} for c in CATEGORIAS["Egreso"]],
+        ), "inp-pres-cat"),
+        dbc.Row([
+            dbc.Col(campo("Presupuesto (RD$)", _numero("inp-pres-monto"),
+                          "inp-pres-monto"), xs=6),
+            dbc.Col(campo("Tope de ingresos (%)", dbc.Input(
+                id="inp-pres-porc", type="number", inputmode="decimal",
+                min=0, max=100, step=0.1, placeholder="Ej: 15"), "inp-pres-porc"), xs=6),
+        ], className="g-2"),
+        dbc.Button([html.I(className="fas fa-floppy-disk me-2"), "Actualizar presupuesto"],
+                   id="btn-guardar-presupuesto", color="primary", className="w-100"),
+    ], icono="fa-sliders", id_="config-presupuesto")
+
+
+def crear_selector_tema() -> html.Section:
+    """Las dos paletas, para elegir con el dedo. Se recuerda en el aparato."""
+    def muestra(id_, nombre, colores):
+        return html.Button([
+            html.Div([html.Span(style={"background": c}) for c in colores],
+                     className="tema-muestras"),
+            html.Span(nombre, className="tema-nombre"),
+        ], id=id_, type="button", n_clicks=0, className=f"tema-opcion {id_}")
+
+    return tarjeta("Apariencia", html.Div([
+        muestra("btn-tema-rosa", "Rosa",
+                ["#D6D2D2", "#F1E4F3", "#F4BBD3", "#F686BD", "#FE5D9F"]),
+        muestra("btn-tema-verde", "Bosque",
+                ["#132A13", "#31572C", "#4F772D", "#90A955", "#ECF39E"]),
+    ], className="tema-selector"), icono="fa-palette")
+
+
+def crear_vista_plan() -> html.Div:
+    return html.Div([
+        tarjeta([html.Span("Presupuesto vs. realidad "),
+                 html.Span(id="periodo-semaforo", className="tenue")],
+                html.Div(id="tabla-presupuesto-semaforo"), icono="fa-traffic-light"),
+        crear_formulario_presupuesto(),
+        crear_selector_tema(),
+    ], id="vista-plan", className="vista vista-estrecha")
+
 
 def generar_filas_presupuesto(df_presupuesto: pd.DataFrame) -> list:
+    """
+    Una fila por categoría con su barra de progreso. En el móvil una tabla de
+    siete columnas no se lee; una barra que se llena, sí.
+    """
     if df_presupuesto.empty:
-        return [html.Tr([html.Td("No hay datos de presupuesto", colSpan=7, className="text-center")])]
-    
+        return [html.P("No hay datos de presupuesto", className="tenue text-center")]
+
+    estilos = {"rojo": ("bad", "Excedido"), "amarillo": ("warn", "Alerta"),
+               "verde": ("ok", "OK")}
     filas = []
     for _, row in df_presupuesto.iterrows():
-        cat = row.get("Categoria", "")
-        presup = f"RD$ {row.get('Presupuesto_Asignado', 0):,.2f}"
-        gasto = f"RD$ {row.get('Gasto_Real', 0):,.2f}"
-        diff = f"RD$ {row.get('Diferencia', 0):,.2f}"
-        
-        # Nuevos campos de porcentaje
-        tope = f"{row.get('Porcentaje_Tope', 0):.1f}%"
-        pct_ingreso = f"{row.get('Pct_Ingreso_Real', 0):.1f}%"
-        
-        semaforo = row.get("Semaforo", "verde")
-        
-        # Colores Bootstrap
-        if semaforo == "rojo":
-            color_class = "danger"
-        elif semaforo == "amarillo":
-            color_class = "warning"
-        else:
-            color_class = "success"
-            
-        badge = dbc.Badge(semaforo.upper(), color=color_class, className="p-2 w-100")
-        
-        filas.append(html.Tr([
-            html.Td(cat, className="fw-bold"),
-            html.Td(presup),
-            html.Td(gasto),
-            html.Td(diff, className=f"text-{color_class} fw-bold"),
-            html.Td(tope, className="text-primary text-center"), # Nueva columna (El tope que definiste)
-            html.Td(pct_ingreso, className="fw-bold text-center"), # Nueva columna (Lo que llevas consumido)
-            html.Td(badge, className="text-center align-middle")
-        ]))
+        presup = float(row.get("Presupuesto_Asignado", 0) or 0)
+        gasto = float(row.get("Gasto_Real", 0) or 0)
+        diff = float(row.get("Diferencia", 0) or 0)
+        tope = float(row.get("Porcentaje_Tope", 0) or 0)
+        pct_ingreso = float(row.get("Pct_Ingreso_Real", 0) or 0)
+        tono, texto = estilos.get(row.get("Semaforo", "verde"), estilos["verde"])
+        avance = min(100.0, gasto / presup * 100) if presup > 0 else (100.0 if gasto else 0.0)
+
+        detalle = [f"RD$ {gasto:,.2f} de RD$ {presup:,.2f}"]
+        if tope > 0:
+            detalle.append(f"{pct_ingreso:.1f}% de ingresos · tope {tope:.1f}%")
+        filas.append(html.Div([
+            html.Div([
+                html.Span(row.get("Categoria", ""), className="semaforo-cat"),
+                html.Span(texto, className=f"pastilla pastilla-{tono}"),
+            ], className="semaforo-cabecera"),
+            html.Div(html.Div(className=f"progreso-relleno tono-{tono}",
+                              style={"width": f"{avance:.0f}%"}),
+                     className="progreso"),
+            html.Div([
+                html.Span(" · ".join(detalle)),
+                html.Span(f"{'Quedan' if diff >= 0 else 'Pasado por'} RD$ {abs(diff):,.2f}",
+                          className=f"txt-{tono} fw-bold"),
+            ], className="semaforo-pie"),
+        ], className="semaforo-fila"))
     return filas
+
 
 # ── Layout completo ───────────────────────────────────────────────────────────
 
-def servir_layout() -> dbc.Container:
+def servir_layout() -> html.Div:
     """
     Construye la página. Es una función, y no un valor fijo, porque necesita
     saber quién ha iniciado sesión: Dash la llama en cada carga, ya dentro de
-    la petición, y así la navbar y los desplegables salen con su nombre.
+    la petición, y así la barra y los selectores salen con su nombre.
     """
     usuario = usuario_actual()
-    return dbc.Container([
+    return html.Div([
         dcc.Interval(id="intervalo-refresh", interval=5 * 60 * 1000, n_intervals=0),
         dcc.Store(id="store-transacciones"),
         dcc.Store(id="store-balances"),
@@ -967,98 +1081,45 @@ def servir_layout() -> dbc.Container:
         dcc.Store(id="store-presupuesto-crudo"),
         dcc.Store(id="store-categoria-edicion"),
         dcc.Store(id="store-validaciones"),
-        crear_navbar(usuario),
+        dcc.Store(id="store-cuenta-a-eliminar"),
+        # El tema vive en el navegador (localStorage): se recuerda en la
+        # próxima entrada sin guardar nada en la hoja.
+        dcc.Store(id="store-tema", storage_type="local"),
 
-        crear_filtro_tiempo(), # NUEVO
+        crear_barra_superior(usuario),
 
-        # Validación diaria (gastos del día anterior)
-        crear_tarjeta_validacion(usuario),
+        html.Main([
+            crear_vista_inicio(usuario),
+            crear_vista_movimientos(),
+            crear_vista_registrar(usuario),
+            crear_vista_cuentas(),
+            crear_vista_plan(),
+            html.Footer(f"Finanzas JJ · Jose & Jeanny · {datetime.now().year}",
+                        className="pie"),
+        ], className="contenido"),
 
-        # Sección KPIs
-        crear_seccion_kpis(),
-
-        # Gráficos
-        crear_seccion_graficos(),
-
-        # NUEVO: Formulario para modificar el presupuesto y los topes
-        dbc.Row([
-            dbc.Col(crear_formulario_presupuesto(), xs=12)
-        ]),
-   
-   
-
-        # Formulario de registro
-        dbc.Row([
-            dbc.Col(crear_formulario(usuario), xs=12, lg=7),
-            dbc.Col([
-                dbc.Card([
-                    dbc.CardHeader([
-                        html.I(className="fas fa-lightbulb me-2 text-warning"),
-                        html.Strong("Guía de Registro"),
-                    ]),
-                    dbc.CardBody([
-                        html.P("💳 Tarjetas de Crédito:", className="fw-bold mb-1"),
-                        html.Ul([
-                            html.Li("Gastos TC → Tipo: Egreso, Cuenta: Nombre TC"),
-                            html.Li("Pago TC → Tipo: Transferencia, Cuenta: Banco origen"),
-                        ], className="small"),
-                        html.Hr(),
-                        html.P("🏦 Ahorros e Inversiones:", className="fw-bold mb-1"),
-                        html.Ul([
-                            html.Li("Depósito ahorro → Tipo: Transferencia"),
-                            html.Li("Retiro → Tipo: Egreso desde cuenta de ahorro"),
-                        ], className="small"),
-                        html.Hr(),
-                        html.P("↔️ Transferencias:", className="fw-bold mb-1"),
-                        html.P(
-                            "Al elegir Tipo: Transferencia aparece «Cuenta destino» "
-                            "con tus cuentas. Elige a cuál entra el dinero y el saldo "
-                            "se actualiza solo (un pago a la TC baja la deuda). Los "
-                            "pagos a tarjetas y préstamos cuentan además como gasto "
-                            "en la categoría «Deudas» del presupuesto.",
-                            className="small text-muted",
-                        ),
-                        html.Hr(),
-                        html.P("📅 Tip:", className="fw-bold mb-1"),
-                        html.P(
-                            "El ID de transacción se genera automáticamente con la fecha y hora actual.",
-                            className="small text-muted"
-                        ),
-                    ]),
-                ], className="shadow-sm"),
-            ], xs=12, lg=5),
-        ], className="mb-4"),
-    
-
-
-
-        # Tabla historial
-        crear_tabla_historial(),
+        crear_barra_pestanas(),
 
         # Modal de confirmación de eliminación
         dbc.Modal([
-            dbc.ModalHeader("⚠️ Confirmar Eliminación"),
-            dbc.ModalBody("¿Estás seguro de que deseas eliminar esta transacción? Esta acción no se puede deshacer."),
+            dbc.ModalHeader(dbc.ModalTitle("¿Eliminar la transacción?")),
+            dbc.ModalBody("Esta acción no se puede deshacer."),
             dbc.ModalFooter([
                 dbc.Button("Cancelar", id="btn-cancelar-eliminar", color="secondary", n_clicks=0),
-                dbc.Button("Sí, Eliminar", id="btn-confirmar-eliminar", color="danger", n_clicks=0),
+                dbc.Button("Sí, eliminar", id="btn-confirmar-eliminar", color="danger", n_clicks=0),
             ]),
-        ], id="modal-eliminar", is_open=False),
-
+        ], id="modal-eliminar", is_open=False, centered=True),
         dcc.Store(id="store-id-a-eliminar"),
 
-        html.Footer([
-            html.Hr(),
-            html.P(
-                [
-                    html.I(className="fas fa-heart text-danger me-1"),
-                    f" Finanzas JJ — Jose & Jeanny © {datetime.now().year}"
-                ],
-                className="text-center text-muted small",
-            ),
-        ]),
-
-    ], fluid=True, className="px-3 px-md-4")
+        dbc.Modal([
+            dbc.ModalHeader(dbc.ModalTitle("¿Quitar la cuenta?")),
+            dbc.ModalBody(id="texto-eliminar-cuenta"),
+            dbc.ModalFooter([
+                dbc.Button("Cancelar", id="btn-del-cancelar", color="secondary", n_clicks=0),
+                dbc.Button("Sí, quitar", id="btn-del-confirmar", color="danger", n_clicks=0),
+            ]),
+        ], id="modal-eliminar-cuenta", is_open=False, centered=True),
+    ], className="app")
 
 
 app.layout = servir_layout
@@ -1195,35 +1256,35 @@ def actualizar_kpis(balances, presup_data, txs_data, rango, cuentas_data=None):
     cards = [
         dbc.Col(kpi_card(
             "Disponible en Cuentas", fmt(disponible),
-            "Saldo actual en cuentas de ahorro", "fa-wallet", "#2ecc71"
-        ), xs=12, sm=6, lg=4, xxl=True),
+            "Saldo actual en cuentas de ahorro", "fa-wallet", COLORES["verde"]
+        ), xs=6, lg=4, xxl=True),
         dbc.Col(kpi_card(
             "Deuda Total TC", fmt(deuda_tc),
-            sub_deuda, "fa-credit-card", "#e74c3c"
-        ), xs=12, sm=6, lg=4, xxl=True),
+            sub_deuda, "fa-credit-card", COLORES["rojo"]
+        ), xs=6, lg=4, xxl=True),
     ]
 
     if hay_prestamos:
         cards.append(dbc.Col(kpi_card(
             "Deuda Total", fmt(deuda_total),
             f"Tarjetas {fmt(deuda_tc)} + préstamos {fmt(deuda_prest)}",
-            "fa-file-invoice-dollar", "#c0392b"
-        ), xs=12, sm=6, lg=4, xxl=True))
+            "fa-file-invoice-dollar", COLORES["rojo"]
+        ), xs=6, lg=4, xxl=True))
 
     cards += [
         dbc.Col(kpi_card(
             "Total Ahorrado", fmt(total_ahorro),
-            "Saldo actual: ahorros + inversión", "fa-piggy-bank", "#3498db"
-        ), xs=12, sm=6, lg=4, xxl=True),
+            "Saldo actual: ahorros + inversión", "fa-piggy-bank", COLORES["acento"]
+        ), xs=6, lg=4, xxl=True),
         dbc.Col(kpi_card(
             "Presupuesto Consumido", f"{pct_presup}%",
             f"{etiqueta} · Gasto: {fmt(gasto_periodo)}", "fa-chart-line",
-            "#f39c12" if pct_presup < 80 else "#e74c3c"
-        ), xs=12, sm=6, lg=4, xxl=True),
+            COLORES["amarillo"] if pct_presup < 80 else COLORES["rojo"]
+        ), xs=6, lg=4, xxl=True),
         dbc.Col(kpi_card(
             "Presupuesto vs Ingresos", f"{pct_ingresos}%",
             sub_ingresos, "fa-scale-balanced", color_ingresos
-        ), xs=12, sm=6, lg=4, xxl=True),
+        ), xs=6, lg=4, xxl=True),
     ]
     return cards
 
@@ -1738,10 +1799,12 @@ def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, selected_rows, data,
     Input("store-transacciones", "data"),
     Input("store-rango-fechas", "data"),
     Input("store-cuentas", "data"),
+    Input("store-tema", "data"),
 )
-def actualizar_grafico_mensual(txs, rango, cuentas_data=None):
+def actualizar_grafico_mensual(txs, rango, cuentas_data=None, tema=None):
+    paleta = tema_de(tema)
     fig = go.Figure()
-    fig.update_layout(_layout_base("Sin datos en el período seleccionado"))
+    fig.update_layout(_layout_base("Sin datos en el período seleccionado", tema))
 
     if not txs:
         return fig
@@ -1775,7 +1838,7 @@ def actualizar_grafico_mensual(txs, rango, cuentas_data=None):
         orden_meses = list(dict.fromkeys(pivot["Mes"]))
 
         fig = go.Figure()
-        colores_bar = {"Ingreso": "#2ecc71", "Egreso": "#e74c3c"}
+        colores_bar = {"Ingreso": paleta["ingreso"], "Egreso": paleta["egreso"]}
 
         for tipo in ["Ingreso", "Egreso"]:
             df_tipo = pivot[pivot["Tipo"] == tipo]
@@ -1788,7 +1851,7 @@ def actualizar_grafico_mensual(txs, rango, cuentas_data=None):
                 textposition="auto",
             ))
 
-        layout = _layout_base()
+        layout = _layout_base(tema=tema)
         layout["xaxis"] = dict(layout["xaxis"], title="Ciclo",
                                categoryorder="array", categoryarray=orden_meses)
         layout["yaxis"] = dict(layout["yaxis"], title="Monto (RD$)")
@@ -1810,10 +1873,12 @@ def actualizar_grafico_mensual(txs, rango, cuentas_data=None):
     Input("store-transacciones", "data"),
     Input("store-rango-fechas", "data"),
     Input("store-cuentas", "data"),
+    Input("store-tema", "data"),
 )
-def actualizar_donut(txs, rango, cuentas_data=None):
+def actualizar_donut(txs, rango, cuentas_data=None, tema=None):
+    paleta = tema_de(tema)
     fig = go.Figure()
-    fig.update_layout(_layout_base("Sin egresos en el período seleccionado"))
+    fig.update_layout(_layout_base("Sin egresos en el período seleccionado", tema))
 
     if not txs:
         return fig
@@ -1842,16 +1907,17 @@ def actualizar_donut(txs, rango, cuentas_data=None):
             labels=df_mes["Categoria"],
             values=df_mes["Monto"],
             hole=0.55,
-            marker=dict(colors=PLOTLY_COLORS),
-            textinfo="label+percent",
+            marker=dict(colors=paleta["serie"]),
+            textinfo="percent",
+            sort=True,
             hovertemplate="<b>%{label}</b><br>RD$ %{value:,.2f}<br>%{percent}<extra></extra>",
         ))
         fig.update_layout(
-            **_layout_base(),
+            **_layout_base(tema=tema),
             annotations=[dict(
                 text=f"<b>{etiqueta_periodo_corta(rango)}</b>",
                 x=0.5, y=0.5, font_size=14,
-                showarrow=False, font_color="#2c3e50"
+                showarrow=False, font_color=paleta["texto"]
             )],
             showlegend=True,
             legend=dict(orientation="h", yanchor="bottom", y=-0.3),
@@ -1893,15 +1959,7 @@ def actualizar_semaforo_local(txs_data, presup_data, rango, cuentas_data=None):
         # Generar filas visuales
         filas = generar_filas_presupuesto(df_resultado)
         
-        return dbc.Table(
-            [
-                html.Thead(html.Tr([
-                    html.Th("Categoría"), html.Th("Presupuesto"), html.Th("Gastado"), 
-                    html.Th("Diferencia"), html.Th("Tope (%)"), html.Th("Gasto vs Ingreso (%)"), html.Th("Semáforo"),
-                ]), className="table-dark text-center align-middle"),
-                html.Tbody(filas),
-            ], responsive=True, striped=True, hover=True, size="sm"
-        )
+        return html.Div(filas, className="semaforo")
     except Exception as e:
         logger.error(f"Error calculando semáforo en memoria: {e}")
         return dbc.Alert(f"❌ Error al procesar semáforo: {str(e)}", color="danger")
@@ -2012,7 +2070,8 @@ def mostrar_resumen_validacion(txs_data, validaciones):
             html.Td(r.get("Detalle", "") or "—", className="text-muted small"),
             html.Td(f"RD$ {float(r.get('Monto', 0)):,.2f}",
                     className="text-end fw-bold",
-                    style={"color": "#e74c3c" if r.get("Tipo") == "Egreso" else "#27ae60"}),
+                    style={"color": COLORES["rojo"] if r.get("Tipo") == "Egreso"
+                           else COLORES["verde"]}),
         ])
         for _, r in df.iterrows()
     ]
@@ -2089,6 +2148,22 @@ def actualizar_titulos_periodo(rango):
 
 # ── 14. Tabla patrimonial ─────────────────────────────────────────────────────
 
+def totales_patrimonio(balances) -> tuple:
+    """
+    (total activos, total deudas). Una sola definición para la tabla de
+    Estado patrimonial y para la cifra grande de Inicio: si cada una sumara
+    por su cuenta, acabarían enseñando patrimonios distintos.
+    """
+    activos = deudas = 0.0
+    for info in ((balances or {}).get("balances") or {}).values():
+        if info.get("tipo", "") in TIPOS_PASIVO:
+            deudas += deuda_de(info)
+        else:
+            # Con signo: una cuenta en rojo resta, no suma.
+            activos += float(info.get("balance", 0) or 0)
+    return activos, deudas
+
+
 def avisar_ignoradas(ignoradas):
     """
     Avisa de las transacciones que el cálculo de saldos no pudo aplicar.
@@ -2128,7 +2203,7 @@ def actualizar_patrimonio(balances):
 
     activos  = []
     pasivos  = []
-    total_activos = total_deudas = 0.0
+    total_activos, total_deudas = totales_patrimonio(balances)
 
     for nombre, info in balances["balances"].items():
         tipo    = info.get("tipo", "")
@@ -2140,15 +2215,12 @@ def actualizar_patrimonio(balances):
             # tabla y el KPI enseñaran números distintos.
             monto = deuda_de(info)
             # En un pasivo el verde es deber cero, no un saldo positivo.
-            color = "#27ae60" if monto < 0.005 else "#e74c3c"
+            color = COLORES["verde"] if monto < 0.005 else COLORES["rojo"]
             destino = pasivos
-            total_deudas += monto
         else:
             monto   = abs(balance)
-            color   = "#27ae60" if balance >= 0 else "#e74c3c"
+            color   = COLORES["verde"] if balance >= 0 else COLORES["rojo"]
             destino = activos
-            # Con signo: una cuenta en rojo resta, no suma.
-            total_activos += balance
 
         destino.append(html.Tr([
             html.Td(nombre, className="fw-semibold"),
@@ -2168,7 +2240,7 @@ def actualizar_patrimonio(balances):
         )
 
     def fila_total(texto, valor, fuerte=False):
-        color = "#27ae60" if valor >= 0 else "#e74c3c"
+        color = COLORES["verde"] if valor >= 0 else COLORES["rojo"]
         return html.Tr([
             html.Td(texto, colSpan=2, className="fw-bold"),
             html.Td(f"{'-' if valor < 0 else ''}RD$ {abs(valor):,.2f}",
@@ -2186,7 +2258,8 @@ def actualizar_patrimonio(balances):
         pasivos.append(html.Tr([
             html.Td("Total deudas", colSpan=2, className="fw-bold"),
             html.Td(f"RD$ {total_deudas:,.2f}", className="fw-bold",
-                    style={"color": "#27ae60" if total_deudas < 0.005 else "#e74c3c"}),
+                    style={"color": COLORES["verde"] if total_deudas < 0.005
+                           else COLORES["rojo"]}),
         ]))
 
     return (
@@ -2222,21 +2295,501 @@ def guardar_presupuesto(n_clicks, cat, monto, porc, n_intervals):
         return True, f"Presupuesto de {cat} actualizado a RD${monto} (Tope: {porc}%).", "success", n_intervals + 1
     
     return True, "Error al guardar el presupuesto en la base de datos.", "danger", no_update
+# ── 15. Inicio: la cifra grande ───────────────────────────────────────────────
+
+def _rd(v) -> str:
+    return f"RD$ {float(v or 0):,.2f}"
+
+
+def _rd_corto(v) -> str:
+    """Cifra compacta para los chips del inicio: RD$ 211.7K, RD$ 1.25M."""
+    v = float(v or 0)
+    signo, v = ("-" if v < 0 else ""), abs(v)
+    if v >= 1_000_000:
+        return f"{signo}RD$ {v / 1_000_000:,.2f}M"
+    if v >= 10_000:
+        return f"{signo}RD$ {v / 1_000:,.1f}K"
+    return f"{signo}RD$ {v:,.0f}"
+
+
+def _rd_signo(v) -> str:
+    return f"{'-' if v < 0 else ''}RD$ {abs(float(v)):,.2f}"
+
+
+@app.callback(
+    Output("hero-patrimonio", "children"),
+    Input("store-balances", "data"),
+)
+def actualizar_hero(balances):
+    """Patrimonio neto arriba del todo, con lo que lo compone debajo."""
+    balances = balances or {}
+    activos, deudas = totales_patrimonio(balances)
+    neto = activos - deudas
+
+    def dato(etiqueta, valor, icono):
+        return html.Div([
+            html.Span([html.I(className=f"fas {icono} me-1"), etiqueta],
+                      className="hero-dato-etiqueta"),
+            html.Strong(_rd_corto(valor), className="hero-dato-valor",
+                        title=_rd(valor)),
+        ], className="hero-dato")
+
+    return [
+        html.Div("Patrimonio neto", className="hero-etiqueta"),
+        html.Div(_rd_signo(neto), className="hero-valor"),
+        html.Div([
+            dato("Disponible", balances.get("disponible", 0), "fa-wallet"),
+            dato("Ahorro", balances.get("total_ahorro", 0), "fa-piggy-bank"),
+            dato("Deudas", deudas, "fa-credit-card"),
+        ], className="hero-datos"),
+    ]
+
+
+# ── 16. Tarjetas de crédito: caras y avisos ──────────────────────────────────
+
+ICONOS_ESTADO = {
+    "vencida": "fa-triangle-exclamation", "pendiente": "fa-clock",
+    "corta_pronto": "fa-scissors", "pagada": "fa-circle-check",
+    "al_dia": "fa-check", "sin_fechas": "fa-calendar-xmark",
+}
+TONOS_ESTADO = {
+    "vencida": "bad", "pendiente": "warn", "corta_pronto": "warn",
+    "pagada": "ok", "al_dia": "ok", "sin_fechas": "tenue",
+}
+
+
+def _fecha_dm(d) -> str:
+    return f"{d.day} {MESES_ABREV[d.month - 1]}" if d else "—"
+
+
+def _texto_estado(e: dict) -> str:
+    """Qué toca hacer con la tarjeta, en una frase."""
+    if e["estado"] == "vencida":
+        return f"Venció el {_fecha_dm(e['fecha_limite'])} · falta {_rd(e['falta'])}"
+    if e["estado"] == "pendiente":
+        dias = e["dias_para_limite"]
+        cuando = "hoy" if dias == 0 else "mañana" if dias == 1 else f"en {dias} días"
+        return f"Paga {_rd(e['falta'])} antes del {_fecha_dm(e['fecha_limite'])} ({cuando})"
+    if e["estado"] == "corta_pronto":
+        dias = e["dias_para_corte"]
+        return "Corta hoy" if dias == 0 else f"Corta en {dias} día{'s' if dias != 1 else ''}"
+    if e["estado"] == "pagada":
+        return f"Estado de cuenta pagado · corta el {_fecha_dm(e['proximo_corte'])}"
+    if e["estado"] == "al_dia":
+        return f"Próximo corte: {_fecha_dm(e['proximo_corte'])}"
+    return "Pon el día de corte y el de pago para recibir avisos"
+
+
+def cara_tarjeta(e: dict) -> html.Div:
+    """Una tarjeta de crédito dibujada: deuda, uso del límite y su estado."""
+    tono = TONOS_ESTADO[e["estado"]]
+    uso = e["uso"]
+    cuerpo = [
+        html.Div([
+            html.Span(e["nombre"], className="tc-nombre"),
+            html.I(className="fas fa-wifi tc-chip", style={"transform": "rotate(90deg)"}),
+        ], className="tc-fila"),
+        html.Div([
+            html.Small("Deuda", className="tc-etiqueta"),
+            html.Div(_rd(e["deuda"]), className="tc-deuda"),
+        ]),
+    ]
+    if uso is not None:
+        cuerpo.append(html.Div([
+            html.Div(html.Div(className="tc-uso-relleno",
+                              style={"width": f"{uso * 100:.0f}%"}),
+                     className="tc-uso"),
+            html.Div([
+                html.Span(f"Disponible {_rd(e['disponible'])}"),
+                html.Span(f"{uso * 100:.0f}% de {_rd(e['limite'])}"),
+            ], className="tc-fila tc-pequeno"),
+        ]))
+    cuerpo.append(html.Div([
+        html.Span([html.I(className="fas fa-scissors me-1"),
+                   f"Corte {e['dia_corte'] or '—'}"]),
+        html.Span([html.I(className="fas fa-calendar-day me-1"),
+                   f"Pago {e['dia_limite'] or '—'}"]),
+    ], className="tc-fila tc-pequeno"))
+
+    return html.Div([
+        html.Div(cuerpo, className="tc-cara"),
+        html.Div([html.I(className=f"fas {ICONOS_ESTADO[e['estado']]} me-2"),
+                  html.Span(_texto_estado(e))],
+                 className=f"tc-estado pastilla-{tono}"),
+    ], className="tc")
+
+
+@app.callback(
+    Output("lista-tarjetas", "children"),
+    Output("resumen-tarjetas-inicio", "children"),
+    Input("store-balances", "data"),
+    Input("store-transacciones", "data"),
+)
+def actualizar_tarjetas(balances, txs):
+    estados = tarjetas.estados_tarjetas(balances or {}, txs or [])
+    if not estados:
+        vacio = html.P(["Aún no hay tarjetas de crédito. Agrégalas en ",
+                        html.B("Gestionar → Agregar cuenta o tarjeta"), "."],
+                       className="tenue mb-0")
+        return vacio, None
+
+    # Inicio solo enseña lo que pide acción, de lo más urgente a lo menos.
+    orden = ["vencida", "pendiente", "corta_pronto"]
+    urgentes = sorted((e for e in estados if e["estado"] in orden),
+                      key=lambda e: orden.index(e["estado"]))
+    avisos_inicio = None
+    if urgentes:
+        avisos_inicio = html.Div([
+            html.Button([
+                html.I(className=f"fas {ICONOS_ESTADO[e['estado']]}"),
+                html.Div([html.Strong(e["nombre"]), html.Span(_texto_estado(e))],
+                         className="aviso-texto"),
+                html.I(className="fas fa-chevron-right aviso-flecha"),
+            ], type="button", className=f"aviso aviso-{TONOS_ESTADO[e['estado']]}",
+                **{"data-tab": "cuentas"})
+            for e in urgentes
+        ], className="avisos")
+
+    return html.Div([cara_tarjeta(e) for e in estados], className="carrusel"), avisos_inicio
+
+
+# ── 17. Gestionar cuentas y tarjetas ─────────────────────────────────────────
+
+def _cuenta_en(cuentas_data, nombre) -> dict:
+    for c in cuentas_data or []:
+        if str(c.get("Nombre_Cuenta", "")).strip() == str(nombre or "").strip():
+            return c
+    return {}
+
+
+def _num(valor):
+    """float, o None si el campo está vacío o no es un número."""
+    if valor in (None, ""):
+        return None
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def _dia_valido(valor):
+    """Día del mes 1–31, None si vacío, o False si no tiene sentido."""
+    n = _num(valor)
+    if n is None:
+        return None
+    return int(n) if n == int(n) and 1 <= n <= 31 else False
+
+
+def _aviso(msg, color="success"):
+    return msg, color, True
+
+
+@app.callback(
+    Output("inp-tc-sel", "options"),
+    Output("inp-pat-cuenta", "options"),
+    Output("inp-del-cuenta", "options"),
+    Input("store-cuentas", "data"),
+)
+def opciones_gestion(cuentas_data):
+    cuentas = [c for c in (cuentas_data or []) if str(c.get("Nombre_Cuenta", "")).strip()]
+    tarjetas_ = [c for c in cuentas if str(c.get("Tipo_Cuenta", "")).strip() == TIPO_TARJETA]
+    resto = [c for c in cuentas if str(c.get("Tipo_Cuenta", "")).strip() != TIPO_TARJETA]
+    return _opciones_de(tarjetas_), _opciones_de(resto), _opciones_de(cuentas)
+
+
+@app.callback(
+    Output("inp-tc-limite", "value"),
+    Output("inp-tc-disponible", "value"),
+    Output("inp-tc-corte", "value"),
+    Output("inp-tc-limite-pago", "value"),
+    Input("inp-tc-sel", "value"),
+    State("store-cuentas", "data"),
+)
+def precargar_tarjeta(nombre, cuentas_data):
+    """Al elegir la tarjeta, el formulario se rellena con lo que hay en la hoja."""
+    c = _cuenta_en(cuentas_data, nombre)
+    if not c:
+        return None, None, None, None
+    return (_num(c.get("Limite_Credito")) or None,
+            _num(c.get("Disponible_Credito")) if _num(c.get("Limite_Credito")) else None,
+            int(_num(c.get("Dia_Corte")) or 0) or None,
+            int(_num(c.get("Dia_Limite_Pago")) or 0) or None)
+
+
+@app.callback(
+    Output("alerta-tc", "children"),
+    Output("alerta-tc", "color"),
+    Output("alerta-tc", "is_open"),
+    Output("intervalo-refresh", "n_intervals", allow_duplicate=True),
+    Input("btn-tc-guardar", "n_clicks"),
+    Input("btn-tc-pagada", "n_clicks"),
+    State("inp-tc-sel", "value"),
+    State("inp-tc-limite", "value"),
+    State("inp-tc-disponible", "value"),
+    State("inp-tc-corte", "value"),
+    State("inp-tc-limite-pago", "value"),
+    State("store-cuentas", "data"),
+    State("intervalo-refresh", "n_intervals"),
+    prevent_initial_call=True,
+)
+def guardar_tarjeta(n_guardar, n_pagada, nombre, limite, disponible, corte,
+                    limite_pago, cuentas_data, n_intervals):
+    disparo = (callback_context.triggered or [{}])[0].get("prop_id", "")
+    if not nombre:
+        return _aviso("Elige primero la tarjeta.", "warning") + (no_update,)
+    hoy = date.today().isoformat()
+
+    if "btn-tc-pagada" in disparo:
+        if db.actualizar_cuenta(nombre, {"Pago_Confirmado": hoy}):
+            return _aviso(f"✅ {nombre}: estado de cuenta marcado como pagado. "
+                          "No habrá más recordatorios hasta el próximo corte.") + (
+                (n_intervals or 0) + 1,)
+        return _aviso("❌ No se pudo guardar. Inténtalo de nuevo.", "danger") + (no_update,)
+
+    limite_v, disp_v = _num(limite), _num(disponible)
+    corte_v, pago_v = _dia_valido(corte), _dia_valido(limite_pago)
+    errores = []
+    if limite_v is not None and limite_v < 0:
+        errores.append("El límite no puede ser negativo.")
+    if disp_v is not None and limite_v is None:
+        errores.append("Para usar el disponible hace falta el límite.")
+    if disp_v is not None and limite_v is not None and disp_v > limite_v:
+        errores.append("El disponible no puede ser mayor que el límite.")
+    if corte_v is False or pago_v is False:
+        errores.append("Los días tienen que ir del 1 al 31.")
+    if errores:
+        return _aviso(" ".join(errores), "danger") + (no_update,)
+
+    actual = _cuenta_en(cuentas_data, nombre)
+    cambios = {"Dia_Corte": corte_v or "", "Dia_Limite_Pago": pago_v or ""}
+    # El disponible y su fecha solo se tocan si cambian: reescribir la fecha
+    # sin cambiar la cifra haría que lo registrado entre medias dejara de
+    # ajustar la deuda.
+    if (limite_v or 0) != (_num(actual.get("Limite_Credito")) or 0):
+        cambios["Limite_Credito"] = limite_v or ""
+    if (disp_v is not None
+            and disp_v != (_num(actual.get("Disponible_Credito")) or 0)):
+        cambios["Disponible_Credito"] = disp_v
+        cambios["Disponible_Actualizado"] = hoy
+    if not db.actualizar_cuenta(nombre, cambios):
+        return _aviso("❌ No se pudo guardar. Inténtalo de nuevo.", "danger") + (no_update,)
+    return _aviso(f"✅ {nombre} actualizada.") + ((n_intervals or 0) + 1,)
+
+
+@app.callback(
+    Output("pat-saldo-actual", "children"),
+    Output("inp-pat-saldo", "value"),
+    Input("inp-pat-cuenta", "value"),
+    State("store-balances", "data"),
+)
+def mostrar_saldo_patrimonio(nombre, balances):
+    info = ((balances or {}).get("balances") or {}).get(nombre or "")
+    if not info:
+        return "", None
+    saldo = float(info.get("balance", 0) or 0)
+    que = "Deuda" if info.get("tipo") in TIPOS_PASIVO else "Saldo"
+    return f"{que} según la app: {_rd_signo(saldo)}", round(saldo, 2)
+
+
+@app.callback(
+    Output("alerta-pat", "children"),
+    Output("alerta-pat", "color"),
+    Output("alerta-pat", "is_open"),
+    Output("intervalo-refresh", "n_intervals", allow_duplicate=True),
+    Input("btn-pat-guardar", "n_clicks"),
+    State("inp-pat-cuenta", "value"),
+    State("inp-pat-saldo", "value"),
+    State("store-cuentas", "data"),
+    State("store-balances", "data"),
+    State("intervalo-refresh", "n_intervals"),
+    prevent_initial_call=True,
+)
+def cuadrar_saldo(n, nombre, saldo_real, cuentas_data, balances, n_intervals):
+    """
+    Lleva el saldo de una cuenta a lo que dice el banco.
+
+    El saldo es Balance_Inicial + movimientos, así que se mueve el inicial
+    lo justo para que cuadre: los movimientos registrados siguen intactos.
+    """
+    real = _num(saldo_real)
+    info = ((balances or {}).get("balances") or {}).get(nombre or "")
+    if not nombre or info is None or real is None:
+        return _aviso("Elige la cuenta y escribe su saldo real.", "warning") + (no_update,)
+
+    calculado = float(info.get("balance", 0) or 0)
+    inicial = _num(_cuenta_en(cuentas_data, nombre).get("Balance_Inicial")) or 0.0
+    nuevo = round(inicial + (real - calculado), 2)
+    if abs(real - calculado) < 0.005:
+        return _aviso(f"{nombre} ya cuadra: {_rd_signo(real)}.", "info") + (no_update,)
+    if not db.actualizar_cuenta(nombre, {"Balance_Inicial": nuevo}):
+        return _aviso("❌ No se pudo guardar. Inténtalo de nuevo.", "danger") + (no_update,)
+    return _aviso(f"✅ {nombre} cuadrada en {_rd_signo(real)} "
+                  f"(ajuste de {_rd_signo(real - calculado)}).") + ((n_intervals or 0) + 1,)
+
+
+@app.callback(
+    Output("nc-campos-tc", "style"),
+    Output("nc-campo-saldo", "children"),
+    Input("inp-nc-tipo", "value"),
+)
+def alternar_campos_nueva(tipo):
+    es_tarjeta = tipo == TIPO_TARJETA
+    etiqueta = ("Deuda actual (solo si no pones límite)" if es_tarjeta
+                else "Lo que se debe hoy" if tipo == "Préstamo" else "Saldo actual")
+    return ({} if es_tarjeta else {"display": "none"},
+            campo(etiqueta, _numero("inp-nc-saldo"), "inp-nc-saldo"))
+
+
+@app.callback(
+    Output("alerta-nc", "children"),
+    Output("alerta-nc", "color"),
+    Output("alerta-nc", "is_open"),
+    Output("intervalo-refresh", "n_intervals", allow_duplicate=True),
+    Output("inp-nc-nombre", "value"),
+    Input("btn-nc-guardar", "n_clicks"),
+    State("inp-nc-nombre", "value"),
+    State("inp-nc-tipo", "value"),
+    State("inp-nc-saldo", "value"),
+    State("inp-nc-limite", "value"),
+    State("inp-nc-disponible", "value"),
+    State("inp-nc-corte", "value"),
+    State("inp-nc-limite-pago", "value"),
+    State("store-cuentas", "data"),
+    State("intervalo-refresh", "n_intervals"),
+    prevent_initial_call=True,
+)
+def crear_cuenta(n, nombre, tipo, saldo, limite, disponible, corte, limite_pago,
+                 cuentas_data, n_intervals):
+    nombre = " ".join(str(nombre or "").split())
+    errores = []
+    if not nombre:
+        errores.append("Ponle un nombre.")
+    elif any(str(c.get("Nombre_Cuenta", "")).strip().lower() == nombre.lower()
+             for c in cuentas_data or []):
+        errores.append(f"Ya existe una cuenta llamada «{nombre}».")
+    if tipo not in TIPOS_CUENTA:
+        errores.append("Elige el tipo.")
+
+    datos = {"Nombre_Cuenta": nombre, "Tipo_Cuenta": tipo,
+             "Balance_Inicial": _num(saldo) or 0.0}
+    if tipo == TIPO_TARJETA:
+        limite_v, disp_v = _num(limite), _num(disponible)
+        corte_v, pago_v = _dia_valido(corte), _dia_valido(limite_pago)
+        if limite_v is not None and disp_v is not None and disp_v > limite_v:
+            errores.append("El disponible no puede ser mayor que el límite.")
+        if disp_v is not None and limite_v is None:
+            errores.append("Para usar el disponible hace falta el límite.")
+        if corte_v is False or pago_v is False:
+            errores.append("Los días tienen que ir del 1 al 31.")
+        if limite_v:
+            # Con límite, la deuda sale de límite − disponible; el saldo
+            # inicial no pinta nada y se deja en cero para no contar doble.
+            datos.update({"Balance_Inicial": 0.0, "Limite_Credito": limite_v,
+                          "Disponible_Credito": limite_v if disp_v is None else disp_v,
+                          "Disponible_Actualizado": date.today().isoformat()})
+        datos.update({"Dia_Corte": corte_v or "", "Dia_Limite_Pago": pago_v or ""})
+
+    if errores:
+        return _aviso(" ".join(errores), "danger") + (no_update, no_update)
+    if not db.insertar_cuenta(datos):
+        return _aviso("❌ No se pudo guardar. Inténtalo de nuevo.", "danger") + (no_update, no_update)
+    return _aviso(f"✅ {nombre} agregada.") + ((n_intervals or 0) + 1, "")
+
+
+@app.callback(
+    Output("modal-eliminar-cuenta", "is_open"),
+    Output("texto-eliminar-cuenta", "children"),
+    Output("store-cuenta-a-eliminar", "data"),
+    Output("alerta-del", "children"),
+    Output("alerta-del", "color"),
+    Output("alerta-del", "is_open"),
+    Output("intervalo-refresh", "n_intervals", allow_duplicate=True),
+    Input("btn-del-cuenta", "n_clicks"),
+    Input("btn-del-cancelar", "n_clicks"),
+    Input("btn-del-confirmar", "n_clicks"),
+    State("inp-del-cuenta", "value"),
+    State("store-cuenta-a-eliminar", "data"),
+    State("store-transacciones", "data"),
+    State("intervalo-refresh", "n_intervals"),
+    prevent_initial_call=True,
+)
+def quitar_cuenta(n_quitar, n_cancelar, n_confirmar, nombre, pendiente, txs, n_intervals):
+    disparo = (callback_context.triggered or [{}])[0].get("prop_id", "")
+    nada = (no_update,) * 4
+
+    if "btn-del-cuenta" in disparo:
+        if not nombre:
+            return (False, no_update, None) + _aviso("Elige qué cuenta quitar.",
+                                                     "warning") + (no_update,)
+        usos = sum(1 for t in txs or []
+                   if nombre in (str(t.get("Cuenta_Origen", "")).strip(),
+                                 str(t.get("Subcategoria", "")).strip()))
+        texto = [html.P(["Se quitará ", html.B(nombre), " de la hoja de cuentas."])]
+        if usos:
+            texto.append(html.P(
+                f"Tiene {usos} movimiento(s) registrados. Se quedan en el historial, "
+                "pero dejarán de sumar a ningún saldo y la app los marcará como "
+                "no aplicados.", className="txt-warn"))
+        return (True, texto, nombre) + nada
+
+    if "btn-del-confirmar" in disparo and pendiente:
+        if db.eliminar_cuenta(pendiente):
+            return (False, no_update, None) + _aviso(f"✅ {pendiente} quitada.") + (
+                (n_intervals or 0) + 1,)
+        return (False, no_update, None) + _aviso(
+            "❌ No se pudo quitar. Inténtalo de nuevo.", "danger") + (no_update,)
+
+    return (False, no_update, None) + nada
+
+
+# ── 18. Tema (rosa / bosque), recordado en el navegador ──────────────────────
+# En el navegador y no en el servidor: cambiar de tema es instantáneo y la
+# elección se guarda en localStorage (dcc.Store con storage_type="local").
+
+app.clientside_callback(
+    """
+    function (nToggle, nRosa, nVerde, actual) {
+        var tema = (actual === "verde") ? "verde" : "rosa";
+        var disparo = (dash_clientside.callback_context.triggered[0] || {}).prop_id || "";
+        if (disparo.indexOf("btn-tema-rosa") === 0) { tema = "rosa"; }
+        else if (disparo.indexOf("btn-tema-verde") === 0) { tema = "verde"; }
+        else if (disparo.indexOf("btn-tema.") === 0 && nToggle) {
+            tema = (tema === "rosa") ? "verde" : "rosa";
+        }
+        var raiz = document.documentElement;
+        raiz.setAttribute("data-tema", tema);
+        raiz.setAttribute("data-bs-theme", tema === "verde" ? "dark" : "light");
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) { meta.setAttribute("content", tema === "verde" ? "#132A13" : "#FE5D9F"); }
+        return tema;
+    }
+    """,
+    Output("store-tema", "data"),
+    Input("btn-tema", "n_clicks"),
+    Input("btn-tema-rosa", "n_clicks"),
+    Input("btn-tema-verde", "n_clicks"),
+    State("store-tema", "data"),
+)
+
+
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                          HELPERS PLOTLY                                   ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
-def _layout_base(title: str = "") -> dict:
-    """Layout base para todos los gráficos Plotly."""
+def _layout_base(title: str = "", tema: str = None) -> dict:
+    """Layout base para todos los gráficos Plotly, con los colores del tema."""
+    paleta = tema_de(tema)
     return dict(
-        title=title,
+        title=dict(text=title, font=dict(size=13, color=paleta["tenue"])),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Nunito, sans-serif", size=12, color="#2c3e50"),
-        margin=dict(l=10, r=10, t=30, b=10),
-        height=320,
-        xaxis=dict(showgrid=False),
-        yaxis=dict(showgrid=True, gridcolor="#ecf0f1"),
+        font=dict(family="Plus Jakarta Sans, system-ui, sans-serif", size=12,
+                  color=paleta["texto"]),
+        margin=dict(l=8, r=8, t=30, b=8),
+        height=300,
+        xaxis=dict(showgrid=False, linecolor=paleta["rejilla"]),
+        yaxis=dict(showgrid=True, gridcolor=paleta["rejilla"], zeroline=False),
+        hoverlabel=dict(font_family="Plus Jakarta Sans, system-ui, sans-serif"),
     )
 
 

@@ -94,6 +94,8 @@ class DobleDB:
         # Registro de lo que la app intentó escribir
         self.insertadas, self.actualizadas, self.eliminadas = [], [], []
         self.presupuestos_guardados, self.validaciones_guardadas = [], []
+        self.cuentas_insertadas, self.cuentas_actualizadas = [], []
+        self.cuentas_eliminadas = []
         self.lecturas = []
         self.fallar_escrituras = False
 
@@ -147,6 +149,18 @@ class DobleDB:
 
     def registrar_validacion(self, fecha, responsable, estado, comentario=""):
         self.validaciones_guardadas.append((fecha, responsable, estado))
+        return not self.fallar_escrituras
+
+    def insertar_cuenta(self, datos):
+        self.cuentas_insertadas.append(datos)
+        return not self.fallar_escrituras
+
+    def actualizar_cuenta(self, nombre, cambios):
+        self.cuentas_actualizadas.append((nombre, cambios))
+        return not self.fallar_escrituras
+
+    def eliminar_cuenta(self, nombre):
+        self.cuentas_eliminadas.append(nombre)
         return not self.fallar_escrituras
 
     # ── Cálculo real, sobre los datos del doble ───────────────────────────

@@ -25,13 +25,25 @@ BALANCES = {"balances": {}, "deuda_tc": 7777.0, "total_ahorro": 8888.0,
 TARJETAS_KPI = 5
 
 
-@pytest.mark.parametrize("periodo, gasto", [
-    ("mes_actual", 1000.0),        # solo el ciclo en curso
-    ("trimestre_actual", 1200.0),  # + el ciclo anterior
-    ("anio_actual", 1230.0),       # + uno de hace cinco ciclos
-    ("todo", 1234.0),              # + el de hace más de un año
-])
-def test_el_kpi_de_gasto_sigue_al_periodo(app_mod, periodo, gasto):
+PERIODOS = ["mes_actual", "trimestre_actual", "anio_actual", "todo"]
+
+
+def dentro(app_mod, periodo):
+    """
+    Las transacciones que caen en el período, según sus fechas reales.
+
+    El trimestre y el año son naturales: en el primer ciclo de un trimestre el
+    ciclo anterior ya no entra, y de enero a mayo el de hace cinco ciclos es
+    del año pasado. Fijar a mano qué entra hacía que estas pruebas fallaran
+    según el mes en que corriera la CI.
+    """
+    inicio, fin = app_mod.obtener_fechas_filtro(periodo)
+    return [t for t in TRANSACCIONES if inicio <= t["Fecha"] <= fin]
+
+
+@pytest.mark.parametrize("periodo", PERIODOS)
+def test_el_kpi_de_gasto_sigue_al_periodo(app_mod, periodo):
+    gasto = sum(t["Monto"] for t in dentro(app_mod, periodo) if t["Tipo"] == "Egreso")
     rango = app_mod.filtrar_fechas_locales(periodo)
     tarjetas = app_mod.actualizar_kpis(BALANCES, PRESUPUESTO, TRANSACCIONES, rango)
     assert f"{gasto:,.2f}" in textos(tarjetas[3])
@@ -83,23 +95,26 @@ def test_los_saldos_no_dependen_del_filtro(app_mod):
     assert saldos("mes_actual") == saldos("todo")
 
 
-@pytest.mark.parametrize("periodo, categorias", [
-    ("mes_actual", {"Hogar"}),
-    ("trimestre_actual", {"Hogar", "Transporte"}),
-    ("anio_actual", {"Hogar", "Transporte", "Alimentación"}),
-    ("todo", {"Hogar", "Transporte", "Alimentación", "Salud"}),
-])
-def test_el_donut_sigue_al_periodo(app_mod, periodo, categorias):
+def test_las_fechas_de_prueba_cubren_todos_los_casos(app_mod):
+    # Que calcular lo esperado no esconda un filtro roto: el ciclo actual
+    # entra siempre, y el histórico entero solo en «todo».
+    assert len(dentro(app_mod, "mes_actual")) == 2
+    assert len(dentro(app_mod, "todo")) == len(TRANSACCIONES)
+    assert len(dentro(app_mod, "anio_actual")) < len(TRANSACCIONES)
+
+
+@pytest.mark.parametrize("periodo", PERIODOS)
+def test_el_donut_sigue_al_periodo(app_mod, periodo):
+    categorias = {t["Categoria"] for t in dentro(app_mod, periodo) if t["Tipo"] == "Egreso"}
     # Antes estaba fijo al mes en curso e ignoraba el filtro.
     rango = app_mod.filtrar_fechas_locales(periodo)
     figura = app_mod.actualizar_donut(TRANSACCIONES, rango)
     assert set(figura.data[0].labels) == categorias
 
 
-@pytest.mark.parametrize("periodo, ciclos", [
-    ("mes_actual", 1), ("trimestre_actual", 2), ("anio_actual", 3), ("todo", 4),
-])
-def test_el_grafico_de_barras_agrupa_por_ciclo(app_mod, periodo, ciclos):
+@pytest.mark.parametrize("periodo", PERIODOS)
+def test_el_grafico_de_barras_agrupa_por_ciclo(app_mod, periodo):
+    ciclos = len({app_mod.inicio_ciclo(t["Fecha"]) for t in dentro(app_mod, periodo)})
     rango = app_mod.filtrar_fechas_locales(periodo)
     figura = app_mod.actualizar_grafico_mensual(TRANSACCIONES, rango)
 

@@ -106,10 +106,20 @@ COLS_CUENTAS_TC = [
 # todos los contaría dos veces. Vacía, no se ajusta nada.
 COL_TC_FECHA = "Disponible_Actualizado"
 
-COLS_CUENTAS = COLS_CUENTAS_BASE + COLS_CUENTAS_TC + [COL_TC_FECHA]
+# Calendario de la tarjeta: día del mes en que corta el estado de cuenta y día
+# en que vence el pago. Con los dos puestos, la app avisa por Telegram antes
+# del corte y, después, cada día hasta que se pague o llegue la fecha límite.
+# `Pago_Confirmado` (AAAA-MM-DD) es la marca manual de «ya lo pagué», para
+# cuando el pago no se registró como transferencia en la app.
+COLS_CUENTAS_FECHAS_TC = ["Dia_Corte", "Dia_Limite_Pago"]
+COL_TC_PAGO_CONFIRMADO = "Pago_Confirmado"
+
+COLS_CUENTAS = (COLS_CUENTAS_BASE + COLS_CUENTAS_TC + [COL_TC_FECHA]
+                + COLS_CUENTAS_FECHAS_TC + [COL_TC_PAGO_CONFIRMADO])
 
 # Columnas de texto; el resto se leen como importe.
-COLS_CUENTAS_TEXTO = ("Nombre_Cuenta", "Tipo_Cuenta", COL_TC_FECHA)
+COLS_CUENTAS_TEXTO = ("Nombre_Cuenta", "Tipo_Cuenta", COL_TC_FECHA,
+                      COL_TC_PAGO_CONFIRMADO)
 
 COLS_PRESUPUESTO = [
     "Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"
@@ -493,23 +503,50 @@ class GoogleSheetsDB:
                     df[col] = "" if col in COLS_CUENTAS_TEXTO else 0
             for col in ["Balance_Inicial"] + COLS_CUENTAS_TC:
                 df[col] = df[col].map(_parse_monto)
+            for col in COLS_CUENTAS_FECHAS_TC:
+                df[col] = df[col].map(_parse_dia)
             logger.info(f"Leídas {len(df)} cuentas.")
             return df
         except Exception as e:
             logger.error(f"Error al leer cuentas: {e}")
             return None
 
+    def _cabecera_cuentas(self, ws) -> list:
+        """
+        Encabezados reales de la hoja de cuentas, añadiendo los que falten.
+
+        Las columnas se escriben por NOMBRE y no por posición: las de tarjeta
+        se fueron añadiendo a la derecha con el tiempo y cada hoja puede
+        tenerlas en un orden distinto.
+        """
+        cabecera = [c.strip() for c in (ws.row_values(1) or [])]
+        if any(c not in cabecera for c in COLS_CUENTAS):
+            self._asegurar_columnas("cuentas", COLS_CUENTAS)
+            cabecera = [c.strip() for c in (ws.row_values(1) or [])]
+        return cabecera
+
+    def _fila_de_cuenta(self, ws, cabecera: list, nombre: str) -> Optional[int]:
+        """Número de fila (base 1) de la cuenta `nombre`, o None si no está."""
+        if "Nombre_Cuenta" not in cabecera:
+            return None
+        columna = cabecera.index("Nombre_Cuenta") + 1
+        for indice, valor in enumerate(ws.col_values(columna)):
+            if indice > 0 and str(valor).strip() == str(nombre).strip():
+                return indice + 1
+        return None
+
     def insertar_cuenta(self, datos: dict) -> bool:
-        """Inserta una nueva cuenta o tarjeta."""
+        """
+        Da de alta una cuenta o tarjeta. `datos` va por nombre de columna
+        (Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito…); lo que
+        no venga se deja en blanco.
+        """
         ws = self._get_worksheet("cuentas")
         if ws is None:
             return False
         try:
-            fila = [
-                datos.get("Nombre_Cuenta", ""),
-                datos.get("Tipo_Cuenta", ""),
-                _parse_monto(datos.get("Balance_Inicial", 0)),
-            ]
+            cabecera = self._cabecera_cuentas(ws)
+            fila = [_celda_cuenta(col, datos.get(col, "")) for col in cabecera]
             ws.append_row(fila, value_input_option="USER_ENTERED")
             logger.info(f"Cuenta '{datos.get('Nombre_Cuenta')}' insertada.")
             # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
@@ -517,6 +554,54 @@ class GoogleSheetsDB:
             return True
         except Exception as e:
             logger.error(f"Error al insertar cuenta: {e}")
+            return False
+
+    def actualizar_cuenta(self, nombre: str, cambios: dict) -> bool:
+        """
+        Cambia solo las columnas de `cambios` en la fila de la cuenta `nombre`.
+        El resto de la fila se reescribe tal cual estaba.
+        """
+        ws = self._get_worksheet("cuentas")
+        if ws is None:
+            return False
+        try:
+            cabecera = self._cabecera_cuentas(ws)
+            fila = self._fila_de_cuenta(ws, cabecera, nombre)
+            if fila is None:
+                logger.warning(f"Cuenta '{nombre}' no encontrada para actualizar.")
+                return False
+            valores = list(ws.row_values(fila)) + [""] * len(cabecera)
+            valores = valores[:len(cabecera)]
+            for col, valor in cambios.items():
+                if col in cabecera:
+                    valores[cabecera.index(col)] = _celda_cuenta(col, valor)
+            ultima = gspread.utils.rowcol_to_a1(fila, len(cabecera))
+            ws.update(range_name=f"A{fila}:{ultima}", values=[valores],
+                      value_input_option="USER_ENTERED")
+            logger.info(f"Cuenta '{nombre}' actualizada: {', '.join(cambios)}.")
+            self.invalidar_cache()
+            return True
+        except Exception as e:
+            logger.error(f"Error al actualizar la cuenta '{nombre}': {e}")
+            return False
+
+    def eliminar_cuenta(self, nombre: str) -> bool:
+        """Borra la fila de la cuenta. Sus transacciones se quedan donde están."""
+        ws = self._get_worksheet("cuentas")
+        if ws is None:
+            return False
+        try:
+            cabecera = self._cabecera_cuentas(ws)
+            fila = self._fila_de_cuenta(ws, cabecera, nombre)
+            if fila is None:
+                logger.warning(f"Cuenta '{nombre}' no encontrada para eliminar.")
+                return False
+            ws.delete_rows(fila)
+            logger.info(f"Cuenta '{nombre}' eliminada (fila {fila}).")
+            self.invalidar_cache()
+            return True
+        except Exception as e:
+            logger.error(f"Error al eliminar la cuenta '{nombre}': {e}")
             return False
 
     # ══════════════════════════════════════════════════════════════════════════
@@ -695,6 +780,11 @@ class GoogleSheetsDB:
                     # Desde cuándo vale el disponible, y qué se ha movido después.
                     "desde": str(row.get(COL_TC_FECHA, "") or "").strip()[:10],
                     "movido_despues": 0.0,
+                    # Calendario de la tarjeta (0 = sin configurar).
+                    "dia_corte":  _parse_dia(row.get("Dia_Corte", 0)),
+                    "dia_limite": _parse_dia(row.get("Dia_Limite_Pago", 0)),
+                    "pago_confirmado": str(row.get(COL_TC_PAGO_CONFIRMADO, "")
+                                           or "").strip()[:10],
                 }
 
             def aplicar(nombre_cuenta: str, delta: float, fecha_tx: str) -> None:
@@ -1068,6 +1158,23 @@ def _parse_monto(valor) -> float:
     except ValueError:
         return 0.0
     return -numero if negativo else numero
+
+
+def _parse_dia(valor) -> int:
+    """Día del mes (1–31) de una celda; 0 si está vacía o no tiene sentido."""
+    dia = int(_parse_monto(valor))
+    return dia if 1 <= dia <= 31 else 0
+
+
+def _celda_cuenta(columna: str, valor):
+    """Valor tal y como se escribe en la hoja de cuentas."""
+    if columna in COLS_CUENTAS_TEXTO:
+        return str(valor or "").strip()
+    if columna in COLS_CUENTAS_FECHAS_TC:
+        return _parse_dia(valor) or ""
+    if valor in (None, ""):
+        return ""
+    return _parse_monto(valor)
 
 
 def deuda_de(datos: dict) -> float:
