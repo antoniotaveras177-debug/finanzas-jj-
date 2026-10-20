@@ -16,6 +16,9 @@ finanzas_pareja/
 ├── facturas.py               # Lectura de facturas (Claude · Gemini de respaldo)
 ├── notificaciones.py         # Alerta diaria por correo
 ├── avisos.py                 # Avisos inmediatos por Telegram
+├── tarjetas.py               # Calendario de las tarjetas (corte, fecha límite, avisos)
+├── bot_telegram.py           # Registrar gastos y consultar tarjetas desde Telegram
+├── temas.py                  # Registro de los temas de color (selector, gráficos)
 ├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
 ├── marca.py                  # Lo que cambia de un cliente a otro
 ├── aprovisionar.py           # Alta automática de un cliente nuevo
@@ -29,9 +32,9 @@ finanzas_pareja/
 ├── .gitignore                # Archivos excluidos de Git
 │
 ├── assets/
-│   ├── styles.css            # Estilos personalizados (Nunito, KPIs, responsive)
+│   ├── styles.css            # Interfaz móvil y los temas de color
 │   ├── sesion.js             # Lleva al acceso si la sesión caduca con la página abierta
-│   └── navbar.js             # Encoge la cinta superior al bajar, en el móvil
+│   └── app.js                # Cambia de vista (pestañas) sin ir al servidor
 │
 └── credentials/              # ← NUNCA subir a Git
     └── service_account.json  # Credenciales de Google Cloud Service Account
@@ -78,12 +81,12 @@ python seguridad.py                                # el asistente que pregunta
    | Hoja | Columnas |
    |------|----------|
    | `Transacciones` | ID_Tx, Fecha, Responsable, Tipo, Categoria, Subcategoria, Cuenta_Origen, Detalle, Monto |
-   | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito, Disponible_Credito |
+   | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito, Disponible_Credito, Disponible_Actualizado |
    | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
    | `Validaciones_Diarias` | Fecha, Responsable, Estado, Comentario, Timestamp |
 
    La hoja `Validaciones_Diarias` se crea sola la primera vez que se usa, y las
-   columnas `Limite_Credito` y `Disponible_Credito` se añaden solas al arrancar
+   columnas de tarjeta (`Limite_Credito` y compañía) se añaden solas al arrancar
    si todavía no están. Ver **Deuda de las tarjetas** más abajo.
 
 2. **Crear un proyecto en Google Cloud Console** → https://console.cloud.google.com
@@ -139,6 +142,9 @@ python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 | `SECRETO_VALIDACION` | Firma los enlaces de validación (por defecto, `SMTP_PASSWORD`) |
 | `TELEGRAM_BOT_TOKEN` | Token del bot, de [@BotFather](https://t.me/BotFather) |
 | `TELEGRAM_CHAT_ID` | ID del grupo (negativo, p. ej. `-1001234567890`) |
+| `TELEGRAM_WEBHOOK_SECRET` | Protege `/telegram/webhook`. Sin él, registrar gastos por Telegram queda deshabilitado |
+| `TELEGRAM_USUARIOS` | `123456:Jose,789012:Jeanny`: a nombre de quién se registra cada mensaje |
+| `TELEGRAM_CUENTA_DEFECTO` | *(opcional)* Cuenta que se usa si el mensaje no nombra ninguna |
 
 ### Mantener el servicio despierto
 
@@ -197,6 +203,145 @@ grupo de Telegram con Jose y Jeanny.
 Los avisos se envían **en segundo plano y nunca lanzan excepción**: si Telegram
 está caído o mal configurado, la transacción se guarda igual. El dato
 financiero importa, el aviso no.
+
+### La interfaz: una app de móvil
+
+La página se maneja como una app: barra arriba con el saludo, el tema,
+«Actualizar todo» y salir, y **cinco pestañas abajo**, al alcance del pulgar
+(en el ordenador pasan a un riel a la izquierda):
+
+| Pestaña | Qué hay |
+|---------|---------|
+| **Inicio** | Patrimonio neto en grande, avisos de las tarjetas, período, KPIs, validación diaria y gráficos |
+| **Movimientos** | Historial con buscador, filtros y editar / eliminar |
+| **Registrar** (botón central) | Monto grande primero, tipo, categoría, cuenta, factura escaneada |
+| **Cuentas** | Tarjetas de crédito dibujadas con su deuda y estado, gestión de cuentas y patrimonio |
+| **Plan** | Semáforo del presupuesto con barras, ajustar presupuesto y apariencia |
+
+Cambiar de pestaña no va al servidor (lo hace `assets/app.js`), y la última
+pestaña abierta se recuerda.
+
+#### Siete temas, recordados en cada aparato
+
+| Tema | Paleta | Estilo |
+|------|--------|--------|
+| **Rosa** | `D6D2D2` · `F1E4F3` · `F4BBD3` · `F686BD` · `FE5D9F` | Claro |
+| **Bosque** | `132A13` · `31572C` · `4F772D` · `90A955` · `ECF39E` | Oscuro |
+| **Cielo** | `545E75` · `63ADF2` · `A7CCED` · `304D6D` · `82A0BC` | Claro |
+| **Carmesí** | `090809` · `F40000` · `F44E3F` · `F4796B` · `F4998D` | Oscuro |
+| **Oliva** | `ECFEAA` · `E2DE84` · `A6A670` · `86836D` · `626267` | Claro |
+| **Frambuesa** | `FFFFFF` · `FFF8E8` · `FCD581` · `D52941` · `990D35` | Claro |
+| **Eléctrico** | `31393C` · `2176FF` · `33A1FD` · `FDCA40` · `F79824` | Oscuro |
+
+Se elige con el botón de la paleta (arriba) o en **Plan → Apariencia**: sube
+una hoja con una muestra de cada tema, y tocar una lo aplica al momento, así
+que se pueden ir probando. La elección se guarda en el navegador
+(`localStorage`), así que al volver a entrar sale el mismo tema, sin
+parpadeo: se aplica en el `<head>` antes de pintar. Es por aparato: Jose
+puede tener el bosque en su móvil y Jeanny el rosa en el suyo.
+
+#### Cómo está hecho (y cómo añadir otro)
+
+Un tema son dos mitades que van juntas:
+
+1. Un bloque `html[data-tema="clave"]` en `assets/styles.css` con todas las
+   variables `--jj-*` (qué es cada una está documentado al principio de la
+   hoja).
+2. Su entrada en `temas.py`: nombre, si es oscuro, las cinco muestras del
+   selector y los colores de los gráficos (Plotly no lee variables CSS).
+
+El selector, el `<head>` y el callback que lo cambia se construyen solos a
+partir de `temas.py`.
+
+**Todo el texto se tiene que leer.** `tests/test_temas.py` comprueba que las
+dos mitades cuadran y el contraste de cada texto con su fondo, con los
+mínimos de WCAG AA: 4.5 para texto normal y 3.0 para texto en negrita sobre
+un relleno (botones, la cifra del patrimonio, las tarjetas). Para revisar un
+borrador antes de añadirlo:
+
+```bash
+python tests/contraste.py borrador.css
+```
+
+Por eso algunos colores no son el hex exacto de la paleta: cuando el blanco
+no se leía sobre un rosa claro, por ejemplo, se usa un tono algo más intenso
+de la misma familia.
+
+### Cuentas y tarjetas desde la app
+
+En **Cuentas → Gestionar**, sin abrir la hoja de cálculo:
+
+| Acción | Qué hace en la hoja `Cuentas_y_Tarjetas` |
+|--------|------------------------------------------|
+| **Actualizar tarjeta** | Límite, disponible de hoy, día de corte y día límite de pago. El disponible se guarda con la fecha de hoy (`Disponible_Actualizado`) solo si cambió |
+| **Ya la pagué** | Marca el estado de cuenta como pagado (`Pago_Confirmado`) y para los recordatorios hasta el próximo corte |
+| **Actualizar patrimonio** | Escribes el saldo real de una cuenta (o lo que debes de un préstamo) y se ajusta el `Balance_Inicial` lo justo para cuadrar. Los movimientos no se tocan |
+| **Agregar cuenta o tarjeta** | Fila nueva. En una tarjeta con límite, la deuda sale del banco (`límite − disponible`) |
+| **Quitar** | Borra la fila, avisando antes de cuántos movimientos dejarán de sumar |
+
+Las columnas nuevas (`Dia_Corte`, `Dia_Limite_Pago`, `Pago_Confirmado`) se
+añaden solas a la hoja al arrancar, como las demás.
+
+### Avisos de las tarjetas por Telegram
+
+Con el **día de corte** y el **día límite de pago** puestos, la app avisa al
+grupo:
+
+| Cuándo | Aviso |
+|--------|-------|
+| 2 días antes del corte | ✂️ «TC Qik corta en 2 días. Deuda actual…» |
+| Cada día después del corte, mientras no esté pagada | ⏰ «Pago pendiente, faltan N días. Al corte… Falta…» |
+| El día de la fecha límite | ⏰ «¡vence hoy!» |
+| El día siguiente, si no se pagó | 🚨 una sola vez |
+
+**¿Cuándo está pagada?** Cuando lo transferido a la tarjeta después del corte
+cubre lo que se debía al cortar (un pago parcial sigue recordando lo que
+falta), o cuando alguien la marca: «Ya la pagué» en la app o `/pagada TC Qik`
+en Telegram. Lo que se debía al cortar se reconstruye desde la deuda de hoy
+deshaciendo lo movido después del corte.
+
+Lo dispara un cron diario, con el mismo `TOKEN_TAREAS` que la alerta diaria:
+
+```
+https://TU-APP.onrender.com/tareas/alertas-tarjetas?token=TU_TOKEN
+```
+
+Un solo mensaje por día con todas las tarjetas; si el cron llama dos veces el
+mismo día, la segunda no repite (`&forzar=1` lo fuerza, `&fecha=2026-10-10`
+simula otro día para probar). Si ese día no toca nada, no se escribe.
+
+### Registrar gastos desde Telegram
+
+```
+/gasto 450 super con TC Qik        → Egreso 450 · Alimentación · TC Qik
+450 gasolina                       → igual, sin el comando
+/ingreso 25000 salario Banreservas
+/tarjetas                          → deuda, corte y fecha límite de cada una
+/pagada TC Qik                     → estado de cuenta pagado
+/cuentas                           → nombres de tus cuentas
+```
+
+El monto va primero; la categoría se reconoce por su nombre o por palabras de
+siempre («super», «gasolina», «farmacia», «luz»…; si no, «Extras»); la cuenta,
+por su nombre en cualquier parte del mensaje (o `TELEGRAM_CUENTA_DEFECTO`). Lo
+que sobra es el detalle. El bot contesta con lo que guardó.
+
+#### Cómo activarlo
+
+1. Define `TELEGRAM_WEBHOOK_SECRET` (cadena larga: letras, números, `_` y `-`)
+   y `TELEGRAM_USUARIOS` con el ID de Telegram de cada uno (te lo dice
+   [@userinfobot](https://t.me/userinfobot)).
+2. Registra el webhook una vez, abriendo en el navegador:
+   ```
+   https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://TU-APP.onrender.com/telegram/webhook&secret_token=<SECRETO>
+   ```
+3. Para escribir **sin** `/gasto` dentro del grupo, desactiva el *privacy mode*
+   del bot en @BotFather (`/setprivacy` → Disable). Con él activado, en el
+   grupo solo llegan los comandos; por privado llega todo.
+
+**Quién puede usarlo:** el grupo de `TELEGRAM_CHAT_ID` y, por privado, solo
+las personas de `TELEGRAM_USUARIOS`. A un desconocido por privado ni se le
+contesta. Un gasto registrado por privado se avisa también al grupo.
 
 ### Alerta diaria para validar los gastos
 
@@ -324,6 +469,14 @@ recargar varias veces seguidas agotaba la cuota y devolvía `HTTP 429`.
 defecto). **Cada escritura invalida la caché**, de modo que al guardar, editar
 o eliminar el cambio se ve de inmediato sin esperar al TTL.
 
+**Un fallo de caché dispara una sola lectura.** Con la caché fría y varias
+peticiones a la vez, cada hilo fallaba la caché y cada hilo salía a pedir la
+misma hoja: la estampida que la caché existe justo para evitar. Ahora el primer
+hilo lee y los demás esperan su resultado (un cerrojo por hoja, así que una
+hoja lenta no atasca a las otras). Si la lectura falla no se guarda nada, para
+que el siguiente lo reintente en vez de quedarse con un vacío durante todo el
+TTL.
+
 > ⚠️ **Usa un solo worker.** La caché vive en memoria de cada proceso. Con
 > `--workers 2`, una escritura solo invalida la caché del worker que la
 > atendió y el otro puede servir datos viejos hasta que venza el TTL. Para una
@@ -421,13 +574,36 @@ docker-compose down
 | Pago a TC desde banco | Transferencia | Ahorros Banreservas | `TC Qik` | Reduce banco, reduce deuda TC |
 | Depósito a ahorro | Transferencia | Ahorros Banreservas | `Fondo Emergencia` | Reduce banco, aumenta el fondo |
 
-> **Importante — cuenta destino.** En las transferencias, escribe en
-> **Subcategoría** el nombre *exacto* de la cuenta que recibe el dinero. Sin ese
-> dato solo se descuenta de la cuenta de origen y el saldo destino no se
-> actualiza (un pago a la tarjeta no bajaría la deuda).
+> **Cuenta destino.** Al elegir **Tipo: Transferencia**, la Subcategoría se
+> convierte en un desplegable **«Cuenta destino»** con tus cuentas (menos la de
+> origen). Se elige, no se teclea: el nombre tiene que coincidir letra por letra
+> o el saldo destino no se actualiza, y un pago a la tarjeta no bajaría la
+> deuda.
+>
+> Con la categoría **«Pago TC»**, la lista se queda **solo con las tarjetas**:
+> un pago de tarjeta no puede acabar en la cuenta de ahorro. (Si no tienes
+> ninguna tarjeta registrada, se ofrecen todas las cuentas: mejor eso que un
+> desplegable vacío.)
+>
+> Al guardar se vuelve a comprobar, y no por gusto: si eliges el destino y
+> **después** cambias la categoría, el navegador se queda con el valor viejo
+> aunque ya no esté en la lista. Una transferencia sin destino, con un destino
+> que no es una de tus cuentas, o un «Pago TC» que no va a una tarjeta, **la
+> app lo dice y no la guarda** en vez de dejarla a medias en silencio.
 >
 > Si prefieres una columna dedicada, añade `Cuenta_Destino` a la hoja
 > `Transacciones`: tiene prioridad sobre `Subcategoría`.
+
+> **Los pagos de deuda consumen presupuesto.** Una transferencia cuyo destino
+> es una tarjeta o un préstamo hace dos cosas: **baja la deuda** de esa cuenta
+> y **cuenta como gasto en la categoría «Deudas»** del presupuesto (semáforo,
+> KPI «Presupuesto Consumido», donut de gastos y barra de Egresos del gráfico
+> por ciclo). Para que aparezca en el semáforo, la categoría «Deudas» tiene que
+> tener su línea de presupuesto en el ciclo, como cualquier otra categoría. No
+> cuentan los pagos de una deuda con otra (mueven la deuda de sitio, pero del
+> ciclo no sale dinero) ni las transferencias al ahorro o a la inversión, ni
+> las que `calcular_balances` deja sin abonar (origen sin registrar o destino
+> irreconocible): si el pago no baja ninguna deuda, tampoco gasta.
 
 #### Deuda de las tarjetas: del tope, no de los movimientos
 
@@ -437,17 +613,60 @@ aplicó. Por eso, en la hoja `Cuentas_y_Tarjetas` hay dos columnas por tarjeta:
 
 | Columna | Qué se pone |
 |---------|-------------|
-| `Limite_Credito` | El tope de la tarjeta |
+| `Limite_Credito` | El tope de la tarjeta. **Es el interruptor**: vacío o en cero, la tarjeta se calcula como siempre |
 | `Disponible_Credito` | Lo que el banco dice que te queda disponible |
+| `Disponible_Actualizado` | *(opcional)* La fecha en que miraste ese disponible, `AAAA-MM-DD` |
 
-Con las dos rellenas, el dashboard muestra **`tope − disponible`**, que es la
-deuda real, y debajo de la cifra lo dice: «Tope RD$ 150,000 − disponible
-RD$ 115,700». Basta con actualizar el disponible cuando mires la app del banco.
+Con el tope y el disponible rellenos, el dashboard muestra **`tope −
+disponible`**, que es la deuda real, y debajo de la cifra lo dice: «Tope
+RD$ 150,000 − disponible RD$ 115,700».
 
-Las columnas **se añaden solas** al arrancar si no existen, y mientras estén
-vacías la tarjeta sigue calculándose sumando los movimientos, como siempre. Se
-puede configurar una tarjeta y dejar otra sin configurar: cada una va por su
+#### Para que un pago se vea sin esperar al banco
+
+La cifra del banco es una foto de un momento: si pagas la tarjeta hoy, no
+cambia hasta que vuelvas a mirar. Para eso está `Disponible_Actualizado`. Con
+la fecha puesta, a la cifra del banco se le suma **lo registrado después de esa
+fecha**, y un pago se ve al momento. El subtítulo lo avisa: «… · ya con lo
+movido después».
+
+Sin fecha no se ajusta nada, y es lo correcto: no se sabría qué movimientos ya
+venían incluidos en la cifra del banco y se contarían dos veces. Cuando vuelvas
+a mirar el banco, actualiza **el disponible y la fecha juntos**.
+
+Las columnas **se añaden solas** al arrancar si no existen, y mientras el tope
+esté vacío la tarjeta sigue calculándose sumando los movimientos, como siempre.
+Se puede configurar una tarjeta y dejar otra sin configurar: cada una va por su
 cuenta.
+
+#### Préstamos y ahorros: solo movimientos
+
+El ancla del tope es cosa de las tarjetas. Un **préstamo** o una **cuenta de
+ahorro** salen de sumar los movimientos sobre el `Balance_Inicial`, sin nada
+con qué contrastarlos, así que:
+
+- El `Balance_Inicial` del préstamo tiene que traer **lo que se debe**. En
+  blanco, la app cree que no debes nada y solo enseña lo que has pagado.
+- Si se olvida apuntar un gasto, el saldo se desvía y **no se corrige solo**:
+  conviene cuadrarlo con el banco de vez en cuando.
+
+Un préstamo sube con un Egreso que salga de él (un desembolso nuevo) y baja con
+una transferencia que le llegue. El KPI **Deuda Total TC** cuenta solo tarjetas;
+si hay algún préstamo aparece además **Deuda Total**, que suma las dos cosas y
+dice de dónde sale cada parte. Sin préstamos esa tarjeta no se muestra, porque
+repetiría la cifra de al lado.
+
+#### Una sola cifra por tarjeta en toda la página
+
+La tabla **Deudas y Pasivos** enseña, tarjeta por tarjeta, exactamente los
+números que suma el KPI «Deuda Total TC»: si la tarjeta tiene el tope puesto,
+su parte deducida; si no, el saldo de los movimientos. Sus filas siempre
+cuadran con el total de arriba.
+
+Antes cada vista sacaba su propia cifra —el KPI deducía del tope y la tabla
+sumaba movimientos— y con el `Balance_Inicial` en blanco la tabla llegaba a
+enseñar como deuda **solo el último pago**, y cero para una tarjeta sin
+movimientos apuntados. La columna se llama `Deuda`, no `Balance`, porque en un
+pasivo el verde es no deber nada.
 
 ### Presupuesto frente a los ingresos
 
@@ -463,12 +682,34 @@ período está ya comprometida en el presupuesto:
 Debajo se dice cuánto **sobra** o cuánto **falta** en pesos. La gracia es verlo
 al planificar, no al cerrar el ciclo, que es cuando ya no tiene arreglo.
 
+### Estado Patrimonial
+La tarjeta lista tus cuentas (activos) y cierra con **Total activos**, **Menos
+deudas** y **Patrimonio neto**. Qué mueve cada operación:
+
+| Operación | Activos | Deudas | Patrimonio neto |
+|-----------|---------|--------|-----------------|
+| Gasto desde una cuenta | baja | — | baja |
+| Gasto con tarjeta | — | sube | baja |
+| Transferencia entre tus cuentas | origen baja, destino sube | — | igual |
+| Pago a tarjeta o préstamo | baja | baja | igual |
+
+Si una transacción no se puede aplicar a los saldos, la tarjeta lo **avisa** con
+su ID y el motivo, en vez de saltársela en silencio: la cuenta no existe en la
+hoja Cuentas (el nombre se compara letra por letra, mayúsculas incluidas), el
+`Tipo` no es exactamente `Ingreso`, `Egreso` o `Transferencia`, o una
+transferencia no trae una cuenta destino reconocible. Se corrige en la hoja
+Transacciones y se refresca.
+
 ### Semáforo de Presupuesto
 | Color | Condición |
 |-------|-----------|
 | 🟢 Verde | < 80% del presupuesto consumido |
 | 🟡 Amarillo | 80% - 99% consumido |
 | 🔴 Rojo | ≥ 100% — Presupuesto superado |
+
+El «Gastado» de cada categoría suma sus Egresos; en **«Deudas»** suma además
+los pagos de deuda (transferencias a tarjetas o préstamos), para que pagar la
+tarjeta se note en el presupuesto igual que cualquier otro gasto del ciclo.
 
 ---
 
@@ -579,7 +820,7 @@ Y lo de siempre:
 - ✅ Manejo de excepciones en todas las operaciones de BD
 - ✅ Reconexión automática a Google Sheets si la sesión expira
 
-### Las tres rutas que siguen abiertas
+### Las rutas que siguen abiertas
 
 No pueden exigir cookie, así que cada una se defiende por su cuenta:
 
@@ -588,6 +829,8 @@ No pueden exigir cookie, así que cada una se defiende por su cuenta:
 | `/salud` | El latido que mantiene despierto el servicio | No dice nada que no sepa ya quien conozca la URL |
 | `/validar` | El botón «Sí, está completo» del correo | Firma HMAC en el enlace (`SECRETO_VALIDACION`) |
 | `/tareas/alerta-diaria` | El cron que manda el correo cada mañana | `TOKEN_TAREAS`; sin token configurado queda deshabilitada |
+| `/tareas/alertas-tarjetas` | El cron de los avisos de las tarjetas | `TOKEN_TAREAS`; sin token configurado queda deshabilitada |
+| `/telegram/webhook` | Los mensajes que recibe el bot | Cabecera `X-Telegram-Bot-Api-Secret-Token` (`TELEGRAM_WEBHOOK_SECRET`); sin secreto queda deshabilitada |
 
 Hay una prueba que recorre el mapa de rutas de Flask y falla si aparece una
 ruta nueva sin protección, para que esta lista no se quede desactualizada.
@@ -627,7 +870,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**244 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**425 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -640,7 +883,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 244 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 425 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al

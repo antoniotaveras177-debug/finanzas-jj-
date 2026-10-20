@@ -19,6 +19,10 @@ import gspread
 from google.oauth2.service_account import Credentials
 from dotenv import load_dotenv
 load_dotenv() # Esta es la llave que abre el archivo .env
+
+# Después de load_dotenv() y no antes: marca lee el entorno al importarse,
+# y si entrara primero no vería nada de lo que hay en el .env.
+import marca  # noqa: E402
 # ─── Configuración de logging ───────────────────────────────────────────────
 logging.basicConfig(
     level=logging.INFO,
@@ -52,6 +56,15 @@ CREDENTIALS_PATH = os.environ.get(
 # Tipos de cuenta: los pasivos acumulan deuda (saldo positivo = se debe dinero).
 TIPOS_PASIVO = ("Tarjeta de Crédito", "Préstamo")
 TIPOS_AHORRO = ("Cuenta de Ahorro", "Fondo Inversión")
+
+# Categoría del presupuesto en la que cuentan los pagos de deuda. Un pago de
+# tarjeta o préstamo se registra como Transferencia (es lo que abona la cuenta
+# destino), pero ese dinero sale igual que cualquier gasto: el semáforo, el KPI
+# de presupuesto y el donut lo enseñan bajo esta categoría.
+CATEGORIA_DEUDAS = "Deudas"
+
+# Los únicos Tipo que entiende el cálculo de saldos.
+TIPOS_TRANSACCION = ("Ingreso", "Egreso", "Transferencia")
 
 # ─── Ciclo financiero ───────────────────────────────────────────────────────
 # El mes financiero de la pareja NO es el mes natural: los sueldos entran entre
@@ -91,7 +104,26 @@ COLS_CUENTAS_TC = [
     "Limite_Credito", "Disponible_Credito"
 ]
 
-COLS_CUENTAS = COLS_CUENTAS_BASE + COLS_CUENTAS_TC
+# Fecha (AAAA-MM-DD) en que se miró ese disponible en el banco. Es lo que
+# permite ajustar la deuda con lo registrado DESPUÉS: sin ella no hay forma de
+# saber qué movimientos ya venían incluidos en la cifra del banco, y sumarlos
+# todos los contaría dos veces. Vacía, no se ajusta nada.
+COL_TC_FECHA = "Disponible_Actualizado"
+
+# Calendario de la tarjeta: día del mes en que corta el estado de cuenta y día
+# en que vence el pago. Con los dos puestos, la app avisa por Telegram antes
+# del corte y, después, cada día hasta que se pague o llegue la fecha límite.
+# `Pago_Confirmado` (AAAA-MM-DD) es la marca manual de «ya lo pagué», para
+# cuando el pago no se registró como transferencia en la app.
+COLS_CUENTAS_FECHAS_TC = ["Dia_Corte", "Dia_Limite_Pago"]
+COL_TC_PAGO_CONFIRMADO = "Pago_Confirmado"
+
+COLS_CUENTAS = (COLS_CUENTAS_BASE + COLS_CUENTAS_TC + [COL_TC_FECHA]
+                + COLS_CUENTAS_FECHAS_TC + [COL_TC_PAGO_CONFIRMADO])
+
+# Columnas de texto; el resto se leen como importe.
+COLS_CUENTAS_TEXTO = ("Nombre_Cuenta", "Tipo_Cuenta", COL_TC_FECHA,
+                      COL_TC_PAGO_CONFIRMADO)
 
 COLS_PRESUPUESTO = [
     "Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"
@@ -123,6 +155,10 @@ class GoogleSheetsDB:
         # Caché de lecturas: {clave: (instante, DataFrame)}
         self._cache = {}
         self._cache_lock = threading.Lock()
+        # Un cerrojo por hoja, para que un fallo de caché no dispare tantas
+        # lecturas como hilos haya esperando. Ver `_leer_cacheado`.
+        self._cargas = {}
+        self._cargas_lock = threading.Lock()
         logger.info("GoogleSheetsDB inicializado (conexión pendiente).")
 
     # ── Conexión ─────────────────────────────────────────────────────────────
@@ -194,6 +230,45 @@ class GoogleSheetsDB:
             return
         with self._cache_lock:
             self._cache[clave] = (time.monotonic(), df.copy())
+
+    def _cerrojo_de(self, clave: str) -> threading.Lock:
+        """El cerrojo de carga de una hoja, creándolo la primera vez."""
+        with self._cargas_lock:
+            cerrojo = self._cargas.get(clave)
+            if cerrojo is None:
+                cerrojo = self._cargas[clave] = threading.Lock()
+            return cerrojo
+
+    def _leer_cacheado(self, clave: str, cargar) -> Optional[pd.DataFrame]:
+        """
+        Devuelve la hoja desde la caché, y si no está, la lee **una sola vez**.
+
+        Sin esto, entre el fallo de caché y el guardado no había nada que
+        frenara a nadie: con la caché fría y varias peticiones a la vez (en
+        Render la app corre con cuatro hilos), todos los hilos fallaban la
+        caché y todos salían a pedir la misma hoja. Es justo lo que la caché
+        existe para evitar, y Google Sheets solo admite 60 lecturas por minuto.
+
+        Ahora el primero lee y los demás esperan su resultado. Devuelve None si
+        la lectura falló, y entonces no se cachea: así el siguiente que pase lo
+        vuelve a intentar en vez de quedarse con un vacío durante todo el TTL.
+        """
+        df = self._cache_get(clave)
+        if df is not None:
+            return df
+
+        with self._cerrojo_de(clave):
+            # Segunda consulta, ya con el cerrojo: mientras esperábamos, quien
+            # lo tenía pudo dejarla lista. Sin esto, esperar solo serviría para
+            # leer en fila de uno en uno en vez de en tropel.
+            df = self._cache_get(clave)
+            if df is not None:
+                return df
+
+            df = cargar()
+            if df is not None:
+                self._cache_set(clave, df)
+            return df
 
     def invalidar_cache(self) -> None:
         """
@@ -300,23 +375,26 @@ class GoogleSheetsDB:
         Se cachea la hoja entera y el recorte se aplica en memoria, así que
         pedir las últimas 500 o todas cuesta la misma cuota de API.
         """
-        df = self._cache_get("transacciones")
+        df = self._leer_cacheado("transacciones", self._cargar_transacciones)
         if df is None:
-            ws = self._get_worksheet("transacciones")
-            if ws is None:
-                return _empty_df(COLS_TRANSACCIONES)
-            try:
-                data = ws.get_all_records(expected_headers=COLS_TRANSACCIONES)
-                df = pd.DataFrame(data) if data else _empty_df(COLS_TRANSACCIONES)
-                if not df.empty:
-                    df = _sanitize_transacciones(df)
-                    df = df.sort_values("Fecha", ascending=False, na_position="last")
-                logger.info(f"Leídas {len(df)} transacciones.")
-                self._cache_set("transacciones", df)
-            except Exception as e:
-                logger.error(f"Error al leer transacciones: {e}")
-                return _empty_df(COLS_TRANSACCIONES)
+            return _empty_df(COLS_TRANSACCIONES)
         return df.head(limit) if limit else df
+
+    def _cargar_transacciones(self) -> Optional[pd.DataFrame]:
+        ws = self._get_worksheet("transacciones")
+        if ws is None:
+            return None
+        try:
+            data = ws.get_all_records(expected_headers=COLS_TRANSACCIONES)
+            df = pd.DataFrame(data) if data else _empty_df(COLS_TRANSACCIONES)
+            if not df.empty:
+                df = _sanitize_transacciones(df)
+                df = df.sort_values("Fecha", ascending=False, na_position="last")
+            logger.info(f"Leídas {len(df)} transacciones.")
+            return df
+        except Exception as e:
+            logger.error(f"Error al leer transacciones: {e}")
+            return None
 
     def insertar_transaccion(self, datos: dict) -> bool:
         """
@@ -411,12 +489,13 @@ class GoogleSheetsDB:
 
     def get_cuentas(self) -> pd.DataFrame:
         """Lee todas las cuentas y tarjetas."""
-        df = self._cache_get("cuentas")
-        if df is not None:
-            return df
+        df = self._leer_cacheado("cuentas", self._cargar_cuentas)
+        return _empty_df(COLS_CUENTAS) if df is None else df
+
+    def _cargar_cuentas(self) -> Optional[pd.DataFrame]:
         ws = self._get_worksheet("cuentas")
         if ws is None:
-            return _empty_df(COLS_CUENTAS)
+            return None
         try:
             # Solo se exigen las columnas de siempre: las de tarjeta son
             # opcionales y puede que la hoja todavía no las tenga. Exigirlas
@@ -425,27 +504,53 @@ class GoogleSheetsDB:
             df = pd.DataFrame(data) if data else _empty_df(COLS_CUENTAS)
             for col in COLS_CUENTAS:
                 if col not in df.columns:
-                    df[col] = "" if col in ("Nombre_Cuenta", "Tipo_Cuenta") else 0
+                    df[col] = "" if col in COLS_CUENTAS_TEXTO else 0
             for col in ["Balance_Inicial"] + COLS_CUENTAS_TC:
                 df[col] = df[col].map(_parse_monto)
+            for col in COLS_CUENTAS_FECHAS_TC:
+                df[col] = df[col].map(_parse_dia)
             logger.info(f"Leídas {len(df)} cuentas.")
-            self._cache_set("cuentas", df)
             return df
         except Exception as e:
             logger.error(f"Error al leer cuentas: {e}")
-            return _empty_df(COLS_CUENTAS)
+            return None
+
+    def _cabecera_cuentas(self, ws) -> list:
+        """
+        Encabezados reales de la hoja de cuentas, añadiendo los que falten.
+
+        Las columnas se escriben por NOMBRE y no por posición: las de tarjeta
+        se fueron añadiendo a la derecha con el tiempo y cada hoja puede
+        tenerlas en un orden distinto.
+        """
+        cabecera = [c.strip() for c in (ws.row_values(1) or [])]
+        if any(c not in cabecera for c in COLS_CUENTAS):
+            self._asegurar_columnas("cuentas", COLS_CUENTAS)
+            cabecera = [c.strip() for c in (ws.row_values(1) or [])]
+        return cabecera
+
+    def _fila_de_cuenta(self, ws, cabecera: list, nombre: str) -> Optional[int]:
+        """Número de fila (base 1) de la cuenta `nombre`, o None si no está."""
+        if "Nombre_Cuenta" not in cabecera:
+            return None
+        columna = cabecera.index("Nombre_Cuenta") + 1
+        for indice, valor in enumerate(ws.col_values(columna)):
+            if indice > 0 and str(valor).strip() == str(nombre).strip():
+                return indice + 1
+        return None
 
     def insertar_cuenta(self, datos: dict) -> bool:
-        """Inserta una nueva cuenta o tarjeta."""
+        """
+        Da de alta una cuenta o tarjeta. `datos` va por nombre de columna
+        (Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito…); lo que
+        no venga se deja en blanco.
+        """
         ws = self._get_worksheet("cuentas")
         if ws is None:
             return False
         try:
-            fila = [
-                datos.get("Nombre_Cuenta", ""),
-                datos.get("Tipo_Cuenta", ""),
-                _parse_monto(datos.get("Balance_Inicial", 0)),
-            ]
+            cabecera = self._cabecera_cuentas(ws)
+            fila = [_celda_cuenta(col, datos.get(col, "")) for col in cabecera]
             ws.append_row(fila, value_input_option="USER_ENTERED")
             logger.info(f"Cuenta '{datos.get('Nombre_Cuenta')}' insertada.")
             # La caché queda obsoleta: la descartamos para que el cambio se vea ya.
@@ -453,6 +558,54 @@ class GoogleSheetsDB:
             return True
         except Exception as e:
             logger.error(f"Error al insertar cuenta: {e}")
+            return False
+
+    def actualizar_cuenta(self, nombre: str, cambios: dict) -> bool:
+        """
+        Cambia solo las columnas de `cambios` en la fila de la cuenta `nombre`.
+        El resto de la fila se reescribe tal cual estaba.
+        """
+        ws = self._get_worksheet("cuentas")
+        if ws is None:
+            return False
+        try:
+            cabecera = self._cabecera_cuentas(ws)
+            fila = self._fila_de_cuenta(ws, cabecera, nombre)
+            if fila is None:
+                logger.warning(f"Cuenta '{nombre}' no encontrada para actualizar.")
+                return False
+            valores = list(ws.row_values(fila)) + [""] * len(cabecera)
+            valores = valores[:len(cabecera)]
+            for col, valor in cambios.items():
+                if col in cabecera:
+                    valores[cabecera.index(col)] = _celda_cuenta(col, valor)
+            ultima = gspread.utils.rowcol_to_a1(fila, len(cabecera))
+            ws.update(range_name=f"A{fila}:{ultima}", values=[valores],
+                      value_input_option="USER_ENTERED")
+            logger.info(f"Cuenta '{nombre}' actualizada: {', '.join(cambios)}.")
+            self.invalidar_cache()
+            return True
+        except Exception as e:
+            logger.error(f"Error al actualizar la cuenta '{nombre}': {e}")
+            return False
+
+    def eliminar_cuenta(self, nombre: str) -> bool:
+        """Borra la fila de la cuenta. Sus transacciones se quedan donde están."""
+        ws = self._get_worksheet("cuentas")
+        if ws is None:
+            return False
+        try:
+            cabecera = self._cabecera_cuentas(ws)
+            fila = self._fila_de_cuenta(ws, cabecera, nombre)
+            if fila is None:
+                logger.warning(f"Cuenta '{nombre}' no encontrada para eliminar.")
+                return False
+            ws.delete_rows(fila)
+            logger.info(f"Cuenta '{nombre}' eliminada (fila {fila}).")
+            self.invalidar_cache()
+            return True
+        except Exception as e:
+            logger.error(f"Error al eliminar la cuenta '{nombre}': {e}")
             return False
 
     # ══════════════════════════════════════════════════════════════════════════
@@ -464,35 +617,38 @@ class GoogleSheetsDB:
         Lee el presupuesto mensual. Si mes_anio está especificado (ej. '06-2026'),
         filtra por ese mes.
         """
-        df = self._cache_get("presupuesto")
+        df = self._leer_cacheado("presupuesto", self._cargar_presupuesto)
         if df is None:
-            ws = self._get_worksheet("presupuesto")
-            if ws is None:
-                return _empty_df(COLS_PRESUPUESTO)
-            try:
-                # Sin 'expected_headers' para no bloquear si falta una columna
-                data = ws.get_all_records()
-                df = pd.DataFrame(data) if data else _empty_df(COLS_PRESUPUESTO)
-
-                # Aseguramos que existan todas las columnas esperadas aunque
-                # falten en la hoja (p. ej. Porcentaje_Tope, añadida después).
-                for col in COLS_PRESUPUESTO:
-                    if col not in df.columns:
-                        df[col] = 0.0 if col in ("Presupuesto_Asignado", "Porcentaje_Tope") else ""
-
-                df["Presupuesto_Asignado"] = df["Presupuesto_Asignado"].map(_parse_monto)
-                df["Porcentaje_Tope"] = df["Porcentaje_Tope"].map(_parse_monto)
-
-                logger.info(f"Leídas {len(df)} filas de presupuesto.")
-                self._cache_set("presupuesto", df)
-            except Exception as e:
-                logger.error(f"Error al leer presupuesto: {e}")
-                return _empty_df(COLS_PRESUPUESTO)
+            return _empty_df(COLS_PRESUPUESTO)
 
         # El filtro por mes se aplica en memoria: no cuesta una llamada extra.
         if mes_anio:
             df = df[df["Mes_Anio"].astype(str) == str(mes_anio)]
         return df
+
+    def _cargar_presupuesto(self) -> Optional[pd.DataFrame]:
+        ws = self._get_worksheet("presupuesto")
+        if ws is None:
+            return None
+        try:
+            # Sin 'expected_headers' para no bloquear si falta una columna
+            data = ws.get_all_records()
+            df = pd.DataFrame(data) if data else _empty_df(COLS_PRESUPUESTO)
+
+            # Aseguramos que existan todas las columnas esperadas aunque
+            # falten en la hoja (p. ej. Porcentaje_Tope, añadida después).
+            for col in COLS_PRESUPUESTO:
+                if col not in df.columns:
+                    df[col] = 0.0 if col in ("Presupuesto_Asignado", "Porcentaje_Tope") else ""
+
+            df["Presupuesto_Asignado"] = df["Presupuesto_Asignado"].map(_parse_monto)
+            df["Porcentaje_Tope"] = df["Porcentaje_Tope"].map(_parse_monto)
+
+            logger.info(f"Leídas {len(df)} filas de presupuesto.")
+            return df
+        except Exception as e:
+            logger.error(f"Error al leer presupuesto: {e}")
+            return None
 
     def insertar_presupuesto(self, datos: dict) -> bool:
         """Inserta o actualiza una línea de presupuesto mensual."""
@@ -524,26 +680,29 @@ class GoogleSheetsDB:
         Lee el registro de validaciones diarias. Con `fecha` (YYYY-MM-DD),
         filtra ese día. El filtro se aplica en memoria sobre la caché.
         """
-        df = self._cache_get("validaciones")
+        df = self._leer_cacheado("validaciones", self._cargar_validaciones)
         if df is None:
-            ws = self._get_worksheet("validaciones")
-            if ws is None:
-                return _empty_df(COLS_VALIDACIONES)
-            try:
-                data = ws.get_all_records(expected_headers=COLS_VALIDACIONES)
-                df = pd.DataFrame(data) if data else _empty_df(COLS_VALIDACIONES)
-                for col in COLS_VALIDACIONES:
-                    if col not in df.columns:
-                        df[col] = ""
-                logger.info(f"Leídas {len(df)} validaciones.")
-                self._cache_set("validaciones", df)
-            except Exception as e:
-                logger.error(f"Error al leer validaciones: {e}")
-                return _empty_df(COLS_VALIDACIONES)
+            return _empty_df(COLS_VALIDACIONES)
 
         if fecha:
             df = df[df["Fecha"].astype(str) == str(fecha)]
         return df
+
+    def _cargar_validaciones(self) -> Optional[pd.DataFrame]:
+        ws = self._get_worksheet("validaciones")
+        if ws is None:
+            return None
+        try:
+            data = ws.get_all_records(expected_headers=COLS_VALIDACIONES)
+            df = pd.DataFrame(data) if data else _empty_df(COLS_VALIDACIONES)
+            for col in COLS_VALIDACIONES:
+                if col not in df.columns:
+                    df[col] = ""
+            logger.info(f"Leídas {len(df)} validaciones.")
+            return df
+        except Exception as e:
+            logger.error(f"Error al leer validaciones: {e}")
+            return None
 
     def registrar_validacion(self, fecha: str, responsable: str,
                              estado: str, comentario: str = "") -> bool:
@@ -614,43 +773,98 @@ class GoogleSheetsDB:
                 if not nombre:
                     continue
                 balances[nombre] = {
-                    "tipo":    row["Tipo_Cuenta"],
+                    # El mismo saneado que mapa_tipos_cuenta: con un espacio
+                    # final en la celda («Tarjeta de Crédito ») la cuenta
+                    # pasaría por activo y un pago le SUBIRÍA el saldo en vez
+                    # de abonar la deuda.
+                    "tipo":    str(row.get("Tipo_Cuenta", "") or "").strip(),
                     "balance": _parse_monto(row["Balance_Inicial"]),
                     "limite":  _parse_monto(row.get("Limite_Credito", 0)),
                     "disponible_tc": _parse_monto(row.get("Disponible_Credito", 0)),
+                    # Desde cuándo vale el disponible, y qué se ha movido después.
+                    "desde": str(row.get(COL_TC_FECHA, "") or "").strip()[:10],
+                    "movido_despues": 0.0,
+                    # Calendario de la tarjeta (0 = sin configurar).
+                    "dia_corte":  _parse_dia(row.get("Dia_Corte", 0)),
+                    "dia_limite": _parse_dia(row.get("Dia_Limite_Pago", 0)),
+                    "pago_confirmado": str(row.get(COL_TC_PAGO_CONFIRMADO, "")
+                                           or "").strip()[:10],
                 }
+
+            def aplicar(nombre_cuenta: str, delta: float, fecha_tx: str) -> None:
+                """
+                Suma `delta` al saldo, y aparte a lo movido tras la fecha del
+                disponible. Ese segundo total es lo que deja que la deuda de una
+                tarjeta reaccione a un pago sin esperar a mirar el banco.
+                """
+                datos = balances[nombre_cuenta]
+                datos["balance"] += delta
+                desde = datos.get("desde", "")
+                if desde and str(fecha_tx)[:10] > desde:
+                    datos["movido_despues"] += delta
+
+            ignoradas = []
+
+            def ignorar(tx, motivo: str) -> None:
+                ignoradas.append({
+                    "id": str(tx.get("ID_Tx", "") or ""),
+                    "fecha": str(tx.get("Fecha", "") or "")[:10],
+                    "cuenta": str(tx.get("Cuenta_Origen", "") or "").strip(),
+                    "monto": _parse_monto(tx.get("Monto", 0)),
+                    "motivo": motivo,
+                })
 
             if not df_tx.empty:
                 for _, tx in df_tx.iterrows():
                     cuenta = str(tx.get("Cuenta_Origen", "") or "").strip()
                     tipo   = tx.get("Tipo", "")
                     monto  = _parse_monto(tx.get("Monto", 0))
+                    fecha  = str(tx.get("Fecha", "") or "")
 
+                    # Una fila en blanco de la hoja no es un error de nadie.
+                    if not (cuenta or str(tipo or "").strip() or monto):
+                        continue
+                    # Lo que sigue se saltaba sin decir nada, y el saldo no se
+                    # movía sin que nadie supiera por qué. Se sigue saltando,
+                    # pero ahora queda anotado para avisar.
+                    if tipo not in TIPOS_TRANSACCION:
+                        ignorar(tx, f"Tipo «{tipo}» no reconocido")
+                        continue
                     if cuenta not in balances:
+                        ignorar(tx, f"La cuenta «{cuenta}» no existe en la hoja Cuentas")
                         continue
 
                     tipo_cuenta = balances[cuenta]["tipo"]
 
                     if tipo == "Ingreso":
-                        balances[cuenta]["balance"] += monto
+                        aplicar(cuenta, monto, fecha)
                     elif tipo == "Egreso":
                         if tipo_cuenta in TIPOS_PASIVO:
-                            balances[cuenta]["balance"] += monto  # Aumenta la deuda
+                            aplicar(cuenta, monto, fecha)     # Aumenta la deuda
                         else:
-                            balances[cuenta]["balance"] -= monto
+                            aplicar(cuenta, -monto, fecha)
                     elif tipo == "Transferencia":
                         # Sale dinero de la cuenta de origen...
-                        balances[cuenta]["balance"] -= monto
+                        aplicar(cuenta, -monto, fecha)
                         # ...y entra en la de destino, si se pudo identificar.
                         destino = _resolver_cuenta_destino(tx, balances, cuenta)
                         if destino:
                             if balances[destino]["tipo"] in TIPOS_PASIVO:
-                                balances[destino]["balance"] -= monto  # Abona la deuda
+                                aplicar(destino, -monto, fecha)  # Abona la deuda
                             else:
-                                balances[destino]["balance"] += monto
+                                aplicar(destino, monto, fecha)
+                        else:
+                            # El dinero salió del origen y no entró en ninguna
+                            # parte: el patrimonio parecería bajar de verdad.
+                            ignorar(tx, "Transferencia sin cuenta destino reconocible")
 
             # ── Métricas agregadas ─────────────────────────────────────────
-            deuda_tc, tope_tc, credito_disponible, deducidas = _deuda_tarjetas(balances)
+            tc = _deuda_tarjetas(balances)
+            # Los préstamos no tienen tope del que deducir: van por
+            # movimientos, como una tarjeta sin configurar. Por eso su
+            # Balance_Inicial tiene que traer lo que se debe.
+            deuda_prestamos = sum(deuda_de(v) for v in balances.values()
+                                  if v["tipo"] == "Préstamo")
             total_ahorro = sum(v["balance"] for v in balances.values() if v["tipo"] in TIPOS_AHORRO)
             disponible   = sum(v["balance"] for v in balances.values() if v["tipo"] == "Cuenta de Ahorro")
 
@@ -668,24 +882,37 @@ class GoogleSheetsDB:
             # float() explícito: los tipos de numpy no son serializables a JSON.
             return {
                 "balances":     balances,
-                "deuda_tc":     abs(float(deuda_tc)),
-                "tope_tc":      float(tope_tc),
-                "credito_disponible": float(credito_disponible),
-                "tarjetas_deducidas": deducidas,
+                "deuda_tc":     abs(float(tc["deuda"])),
+                "tope_tc":      float(tc["tope"]),
+                "credito_disponible": float(tc["disponible"]),
+                "tarjetas_deducidas": tc["deducidas"],
+                "tarjetas_ajustadas": tc["ajustadas"],
+                "deuda_prestamos": float(deuda_prestamos),
+                "deuda_total":  abs(float(tc["deuda"])) + float(deuda_prestamos),
                 "total_ahorro": float(total_ahorro),
                 "disponible":   float(disponible),
                 "gasto_mes":    gasto_mes,
+                "tx_ignoradas": ignoradas,
             }
         except Exception as e:
             logger.error(f"Error al calcular balances: {e}")
             return {
                 "balances": {}, "deuda_tc": 0, "tope_tc": 0,
                 "credito_disponible": 0, "tarjetas_deducidas": 0,
-                "total_ahorro": 0, "disponible": 0, "gasto_mes": 0
+                "tarjetas_ajustadas": 0,
+                "total_ahorro": 0, "disponible": 0, "gasto_mes": 0,
+                "tx_ignoradas": [],
             }
 
-    def calcular_presupuesto_vs_real(self, df_tx_filtrado: pd.DataFrame, df_presup_filtrado: pd.DataFrame) -> pd.DataFrame:
-        """Compara presupuesto vs real usando datos pasados por el controlador en memoria."""
+    def calcular_presupuesto_vs_real(self, df_tx_filtrado: pd.DataFrame, df_presup_filtrado: pd.DataFrame, df_cuentas=None) -> pd.DataFrame:
+        """
+        Compara presupuesto vs real usando datos pasados por el controlador en memoria.
+
+        `df_cuentas` sirve para reconocer los pagos de deuda (transferencias a
+        tarjetas o préstamos), que cuentan como gasto de la categoría «Deudas».
+        Acepta el DataFrame de la hoja o los dicts del store; con None se lee
+        de la caché de cuentas.
+        """
         if df_presup_filtrado.empty or "Categoria" not in df_presup_filtrado.columns:
             return pd.DataFrame()
 
@@ -721,6 +948,17 @@ class GoogleSheetsDB:
             gasto_real.columns = ["Categoria", "Gasto_Real"]
         else:
             gasto_real = pd.DataFrame(columns=["Categoria", "Gasto_Real"])
+
+        # Los pagos de deuda van como Transferencia (así abonan la cuenta
+        # destino), pero consumen presupuesto igual que un Egreso: se suman al
+        # gasto real de la categoría «Deudas».
+        if df_cuentas is None:
+            df_cuentas = self.get_cuentas()
+        pagos = pagos_a_deudas(df_tx_filtrado, df_cuentas)
+        if pagos > 0:
+            fila = pd.DataFrame([{"Categoria": CATEGORIA_DEUDAS, "Gasto_Real": pagos}])
+            gasto_real = (pd.concat([gasto_real, fila], ignore_index=True)
+                          .groupby("Categoria", as_index=False)["Gasto_Real"].sum())
 
         # 4. Unir y calcular diferencias
         df_merged = df_presup_agrupado.merge(gasto_real, on="Categoria", how="left")
@@ -899,7 +1137,9 @@ def _parse_monto(valor) -> float:
         return 0.0 if pd.isna(valor) else float(valor)
 
     txt = str(valor).strip()
-    for basura in ("RD$", "US$", "$", " ", "\u00a0"):
+    # El símbolo del cliente va primero: con MONEDA='€', un '€ 1,234'
+    # escrito a mano en la hoja se leería como 0 si no se quita aquí.
+    for basura in (marca.MONEDA, "RD$", "US$", "$", " ", "\u00a0"):
         txt = txt.replace(basura, "")
     if not txt:
         return 0.0
@@ -926,6 +1166,41 @@ def _parse_monto(valor) -> float:
     return -numero if negativo else numero
 
 
+def _parse_dia(valor) -> int:
+    """Día del mes (1–31) de una celda; 0 si está vacía o no tiene sentido."""
+    dia = int(_parse_monto(valor))
+    return dia if 1 <= dia <= 31 else 0
+
+
+def _celda_cuenta(columna: str, valor):
+    """Valor tal y como se escribe en la hoja de cuentas."""
+    if columna in COLS_CUENTAS_TEXTO:
+        return str(valor or "").strip()
+    if columna in COLS_CUENTAS_FECHAS_TC:
+        return _parse_dia(valor) or ""
+    if valor in (None, ""):
+        return ""
+    return _parse_monto(valor)
+
+
+def deuda_de(datos: dict) -> float:
+    """
+    Lo que se debe en una cuenta de pasivo, tal y como se enseña.
+
+    Una sola definición para todo el que necesite la cifra —el KPI de Deuda
+    Total y la tabla de Deudas y Pasivos—, porque en cuanto hubo dos, las dos
+    vistas se contradijeron.
+
+    Si `_deuda_tarjetas` dedujo la deuda del tope, esa manda. Si no (una
+    tarjeta sin tope, o un préstamo, que no tiene del que deducir), es el saldo
+    de los movimientos, que en un pasivo va en positivo.
+    """
+    deducida = datos.get("deuda")
+    if deducida is not None:
+        return float(deducida)
+    return abs(float(datos.get("balance") or 0))
+
+
 def _deuda_tarjetas(balances: dict) -> tuple:
     """
     Deuda, tope y crédito disponible del conjunto de tarjetas de crédito.
@@ -940,34 +1215,68 @@ def _deuda_tarjetas(balances: dict) -> tuple:
        ha ido calculando, como hasta ahora. Así una tarjeta sin configurar
        sigue contando.
 
-    Devuelve (deuda, tope, disponible, cuántas tarjetas usaron la forma 1).
+    Con la fecha del disponible puesta (`Disponible_Actualizado`), a la cifra
+    del banco se le suma lo registrado DESPUÉS de esa fecha: así un pago a la
+    tarjeta se ve al momento, sin esperar a volver a mirar el banco. Sin fecha
+    no se ajusta nada, porque no se sabría qué movimientos ya estaban
+    incluidos y se contarían dos veces.
+
+    Además de sumar el total, **escribe en cada tarjeta deducida su propia
+    deuda** (`datos["deuda"]`). Es lo que deja que la tabla de "Deudas y
+    Pasivos" enseñe exactamente las cifras que suma el KPI: mientras la tabla
+    sacaba su número por su cuenta, sumando movimientos, las dos vistas de la
+    misma página se contradecían. La tarjeta sin tope no lleva esa clave, y
+    quien la muestre sabe así que ahí solo hay saldo de movimientos.
+
+    Devuelve un dict con deuda, tope, disponible y cuántas tarjetas usaron cada
+    forma.
     """
     deducida = tope = disponible = 0.0
     por_movimientos = 0.0
-    deducidas = 0
+    deducidas = ajustadas = 0
 
     for nombre, datos in balances.items():
         if datos.get("tipo") != "Tarjeta de Crédito":
             continue
 
         limite = float(datos.get("limite") or 0)
-        if limite > 0:
-            libre = float(datos.get("disponible_tc") or 0)
-            # Un disponible mayor que el tope solo puede ser una errata al
-            # teclear: se muestra deuda cero, que canta lo bastante.
-            if libre > limite:
-                logger.warning(f"'{nombre}': el disponible ({libre}) supera al "
-                               f"tope ({limite}). Revisa la hoja de cuentas.")
-            deducida += max(0.0, limite - libre)
-            tope += limite
-            disponible += min(libre, limite)
-            deducidas += 1
-        else:
+        if limite <= 0:
             por_movimientos += float(datos.get("balance") or 0)
+            continue
+
+        libre = float(datos.get("disponible_tc") or 0)
+        # Un disponible mayor que el tope solo puede ser una errata al
+        # teclear: se muestra deuda cero, que canta lo bastante.
+        if libre > limite:
+            logger.warning(f"'{nombre}': el disponible ({libre}) supera al "
+                           f"tope ({limite}). Revisa la hoja de cuentas.")
+
+        usada = max(0.0, limite - libre)
+        # Lo movido después va en el mismo signo que el saldo de un pasivo:
+        # positivo si se gastó más, negativo si se pagó.
+        movido = float(datos.get("movido_despues") or 0)
+        if movido:
+            usada = max(0.0, min(limite, usada + movido))
+            ajustadas += 1
+
+        # La cifra de esta tarjeta, para que quien la enseñe suelta no tenga
+        # que volver a deducirla (y se desvíe del total).
+        datos["deuda"] = usada
+
+        deducida += usada
+        tope += limite
+        disponible += limite - usada
+        deducidas += 1
 
     # El abs() va sobre la suma, no sobre cada tarjeta: es como se ha calculado
     # siempre, y así una tarjeta pagada de más compensa a otra con deuda.
-    return deducida + abs(por_movimientos), tope, disponible, deducidas
+    return {
+        "deuda": deducida + abs(por_movimientos),
+        "tope": tope,
+        "disponible": disponible,
+        "deducidas": deducidas,
+        "ajustadas": ajustadas,
+    }
 
 
 def _resolver_cuenta_destino(tx, balances: dict, origen: str) -> Optional[str]:
@@ -984,6 +1293,79 @@ def _resolver_cuenta_destino(tx, balances: dict, origen: str) -> Optional[str]:
         if destino and destino != origen and destino in balances:
             return destino
     return None
+
+
+def mapa_tipos_cuenta(cuentas) -> dict:
+    """
+    Mapa Nombre_Cuenta → Tipo_Cuenta, saneado (sin espacios de más).
+
+    Acepta el DataFrame de la hoja o la lista de dicts del store; solo mira
+    Nombre_Cuenta y Tipo_Cuenta. El strip no es cosmético: el tipo llega de
+    una celda tecleada a mano, y con «Tarjeta de Crédito » (espacio final) el
+    presupuesto y los saldos clasificarían la misma cuenta al revés.
+    """
+    if cuentas is None:
+        filas = []
+    elif isinstance(cuentas, pd.DataFrame):
+        filas = cuentas.to_dict("records")
+    else:
+        filas = list(cuentas)
+
+    tipos = {}
+    for c in filas:
+        nombre = str(c.get("Nombre_Cuenta", "") or "").strip()
+        if nombre:
+            tipos[nombre] = str(c.get("Tipo_Cuenta", "") or "").strip()
+    return tipos
+
+
+def es_pago_de_deuda(tx, tipos: dict) -> bool:
+    """
+    True si la transacción abona una deuda declarada: una Transferencia que
+    sale de una cuenta registrada que no es pasivo y entra en un pasivo.
+
+    El mismo criterio que usa `calcular_balances` para abonar la deuda: si el
+    pago no abona —origen sin registrar, que calcular_balances descarta
+    entero, o destino irreconocible—, tampoco debe consumir presupuesto. Y
+    pagar una deuda con otra no cuenta: mueve la deuda de sitio, pero del
+    ciclo no sale dinero.
+    """
+    if tx.get("Tipo") != "Transferencia":
+        return False
+    origen = str(tx.get("Cuenta_Origen", "") or "").strip()
+    if origen not in tipos or tipos[origen] in TIPOS_PASIVO:
+        return False
+    destino = _resolver_cuenta_destino(tx, tipos, origen)
+    return destino is not None and tipos[destino] in TIPOS_PASIVO
+
+
+def pagos_a_deudas(df_tx: pd.DataFrame, cuentas) -> float:
+    """
+    Total transferido a cuentas de pasivo en `df_tx`: los pagos de deuda.
+
+    Un pago de tarjeta o de préstamo se registra como Transferencia, que es lo
+    que hace bajar la deuda de la cuenta destino. Pero para el presupuesto ES
+    un gasto: ese dinero salió del ciclo y no vuelve. Mientras solo contaban
+    los Egresos, pagar la deuda dejaba la categoría «Deudas» del presupuesto
+    intacta, como si no se hubiera pagado nada.
+
+    Qué cuenta y qué no, lo decide `es_pago_de_deuda`; `cuentas` acepta lo
+    mismo que `mapa_tipos_cuenta`.
+    """
+    if df_tx is None or len(df_tx) == 0:
+        return 0.0
+    if not {"Tipo", "Monto"}.issubset(df_tx.columns):
+        return 0.0
+
+    tipos = mapa_tipos_cuenta(cuentas)
+    if not tipos:
+        return 0.0
+
+    total = 0.0
+    for _, tx in df_tx.iterrows():
+        if es_pago_de_deuda(tx, tipos):
+            total += _parse_monto(tx.get("Monto", 0))
+    return float(total)
 
 
 def _sanitize_transacciones(df: pd.DataFrame) -> pd.DataFrame:

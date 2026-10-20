@@ -9,7 +9,6 @@ no deja escapar una contraseña ni da por hecho nada de Jose y Jeanny.
 
 import importlib
 import json
-import os
 import stat
 
 import pytest
@@ -105,6 +104,27 @@ def test_unas_categorias_mal_puestas_no_impiden_arrancar(monkeypatch, malo):
     m = recargar_marca(monkeypatch, CATEGORIAS_JSON=malo)
     for tipo in ("Ingreso", "Egreso", "Transferencia"):
         assert m.CATEGORIAS[tipo], f"'{tipo}' quedó sin categorías"
+
+
+def test_el_tema_inicial_sale_del_entorno(monkeypatch):
+    """El cliente estrena su app en su color, no en el rosa de serie."""
+    recargar_marca(monkeypatch, TEMA_INICIAL="verde")
+    import temas
+    assert importlib.reload(temas).TEMA_POR_DEFECTO == "verde"
+    monkeypatch.delenv("TEMA_INICIAL", raising=False)
+    importlib.reload(M)
+    importlib.reload(temas)
+
+
+def test_un_tema_inventado_no_deja_la_app_sin_colores(monkeypatch):
+    """Un tema que no existe no tiene variables CSS: la app saldría en blanco."""
+    recargar_marca(monkeypatch, TEMA_INICIAL="no-existe")
+    import temas
+    recargado = importlib.reload(temas)
+    assert recargado.TEMA_POR_DEFECTO in recargado.TEMAS
+    monkeypatch.delenv("TEMA_INICIAL", raising=False)
+    importlib.reload(M)
+    importlib.reload(temas)
 
 
 @pytest.mark.parametrize("nombres,esperado", [
@@ -240,6 +260,26 @@ def test_una_ficha_incompleta_se_rechaza(cambios, trozo):
     with pytest.raises(ValueError) as e:
         A.validar_ficha(ficha_valida(**cambios))
     assert trozo.replace("\n", " ") in str(e.value).replace("\n", " ")
+
+
+def test_un_tema_que_no_existe_se_rechaza_en_la_ficha():
+    with pytest.raises(ValueError, match="no existe"):
+        A.validar_ficha(ficha_valida(tema="morado"))
+
+
+def test_el_tema_elegido_acaba_en_el_env():
+    ficha = A.validar_ficha(ficha_valida(tema="cielo"))
+    cred = S.credenciales(ficha["usuarios"])
+    hoja = A.preparar_hoja(ficha, simular=True)
+    assert "TEMA_INICIAL=cielo" in A.construir_env(ficha, cred, hoja)
+
+
+def test_sin_tema_el_env_no_lo_menciona():
+    """Así la instancia usa el de serie en lugar de uno escrito a medias."""
+    ficha = A.validar_ficha(ficha_valida(tema=""))
+    cred = S.credenciales(ficha["usuarios"])
+    hoja = A.preparar_hoja(ficha, simular=True)
+    assert "TEMA_INICIAL" not in A.construir_env(ficha, cred, hoja)
 
 
 def test_el_dia_del_ciclo_por_defecto_es_el_14():

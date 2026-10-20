@@ -1,162 +1,1231 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    styles.css — Finanzas JJ
-   Estilos personalizados sobre el tema Bootstrap FLATLY.
+   Interfaz de app móvil sobre Bootstrap (FLATLY), con varios temas de color.
    Dash carga automáticamente todo lo que haya en assets/.
 
    Índice:
-     1. Variables y tipografía
-     2. Tarjetas KPI
-     3. Tarjetas y cabeceras
-     4. Formularios (optimizado móvil)
-     5. Tabla de historial
-     6. Semáforo de presupuesto
-     7. Navbar y footer
-     8. Responsive
-     9. Accesibilidad e impresión
+     1. Temas
+     2. Puente con Bootstrap
+     3. Base y armazón de la app
+     4. Barra superior y barra de pestañas
+     5. Bloques, títulos y textos
+     6. Inicio: cifra grande, periodo, KPIs y avisos
+     7. Controles: segmentados, campos y botones
+     8. Registrar
+     9. Movimientos (tabla)
+    10. Tarjetas de crédito y gestión de cuentas
+    11. Plan: semáforo y apariencia
+    12. Alertas, tablas, modales e insignias
+    13. Pantallas grandes
+    14. Accesibilidad e impresión
+
+   Los colores NUNCA van escritos fuera de la sección 1: todo usa las
+   variables --jj-*, y cambiar de tema es cambiar el atributo data-tema de
+   <html> (lo hacen el <head> de app.py al cargar y el callback del tema).
+
+   Cada tema es un bloque html[data-tema="clave"] con TODAS las variables de
+   temas.VARIABLES, y su entrada en temas.py. tests/test_temas.py comprueba
+   las dos cosas y el contraste de cada texto con su fondo.
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/* ── 1. Variables y tipografía ───────────────────────────────────────────── */
+/* ── 1. Temas ─────────────────────────────────────────────────────────────── */
+/* Qué es cada variable:
+     fondo, fondo-deco      fondo de la página (y su degradado decorativo)
+     superficie(-2)         tarjetas y campos
+     borde                  líneas y bordes suaves
+     texto, tenue           texto principal y secundario
+     primario(-hover)       relleno de botones, pestaña activa, foco
+     primario-texto         el primario cuando es TEXTO o icono (enlaces,
+                            fechas del período…): más oscuro en los temas
+                            claros para que se lea sobre blanco
+     secundario, suave,     colores de apoyo de la paleta
+     acento
+     sobre-primario         texto sobre un relleno primario
+     seleccion              fila seleccionada, hover suave
+     ok, bad, warn          entra / sale / atención (texto y rellenos)
+     sobre-ok/bad/warn      texto sobre esos rellenos
+     hero, hero-texto,      la tarjeta del patrimonio neto
+     hero-dato
+     tc-1/2/3, tc-texto     caras de las tarjetas de crédito y su texto
+     tc-brillo              el círculo de luz decorativo de esas caras
+     seg-activo(-texto)     opción elegida de un selector segmentado
+     barra                  fondo translúcido de la barra de pestañas
+     sombra                 sombra de tarjetas
+     --bs-link-color-rgb    primario-texto en «r, g, b» (lo pide Bootstrap) */
 
-:root {
-    --jj-fuente: "Nunito", "Segoe UI", system-ui, -apple-system, sans-serif;
-    --jj-azul: #2c3e50;
-    --jj-verde: #2ecc71;
-    --jj-rojo: #e74c3c;
-    --jj-amarillo: #f39c12;
-    --jj-gris: #95a5a6;
-    --jj-fondo: #f4f6f8;
-    --jj-radio: 0.75rem;
-    --jj-sombra: 0 2px 12px rgba(44, 62, 80, 0.08);
-    --jj-sombra-hover: 0 8px 24px rgba(44, 62, 80, 0.14);
-    --jj-transicion: 180ms ease;
+/* Rosa: Dust Grey D6D2D2 · Lavender Veil F1E4F3 · Soft Blossom F4BBD3 ·
+   Pink Carnation F686BD · Rose Kiss FE5D9F. Tema claro. */
+:root,
+html[data-tema="rosa"] {
+    --jj-fuente: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+    --jj-fondo: #F1E4F3;
+    --jj-fondo-deco: radial-gradient(900px 480px at 110% -10%, rgba(244, 187, 211, 0.75), transparent 60%),
+                     radial-gradient(700px 420px at -20% 0%, rgba(214, 210, 210, 0.45), transparent 60%);
+    --jj-superficie: #ffffff;
+    --jj-superficie-2: #faf4fa;
+    --jj-borde: #ecdcec;
+    --jj-texto: #34182b;
+    --jj-tenue: #74606f;
+
+    --jj-primario: #fd5399;
+    --jj-primario-hover: #f2448a;
+    --jj-primario-texto: #b81d6b;
+    --jj-secundario: #F686BD;
+    --jj-suave: #F4BBD3;
+    --jj-acento: #F686BD;
+    --jj-sobre-primario: #ffffff;
+    --jj-seleccion: #fde4ef;
+
+    --jj-ok: #1f8566;
+    --jj-bad: #cf3a32;
+    --jj-warn: #b5641d;
+    --jj-sobre-ok: #ffffff;
+    --jj-sobre-bad: #ffffff;
+    --jj-sobre-warn: #ffffff;
+
+    --jj-hero: linear-gradient(140deg, #e33d85 0%, #db4592 52%, #cf4d8a 100%);
+    --jj-hero-texto: #ffffff;
+    --jj-hero-dato: rgba(52, 24, 43, 0.18);
+    --jj-tc-1: linear-gradient(135deg, #e33d85 0%, #db4592 100%);
+    --jj-tc-2: linear-gradient(135deg, #8a3d68 0%, #e33d85 100%);
+    --jj-tc-3: linear-gradient(135deg, #34182b 0%, #8b4a70 100%);
+    --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
+
+    --jj-seg-activo: #ffffff;
+    --jj-seg-activo-texto: #34182b;
+    --jj-barra: rgba(255, 255, 255, 0.82);
+
+    --jj-sombra: 0 1px 2px rgba(52, 24, 43, 0.04), 0 10px 28px -12px rgba(52, 24, 43, 0.14);
+    --bs-link-color-rgb: 184, 29, 107;
+    --jj-radio: 22px;
+    color-scheme: light;
 }
+
+/* Bosque: Evergreen 132A13 · Hunter Green 31572C · Fern 4F772D ·
+   Palm Leaf 90A955 · Lime Cream ECF39E. Tema oscuro. */
+html[data-tema="verde"] {
+    --jj-fondo: #132A13;
+    --jj-fondo-deco: radial-gradient(900px 480px at 110% -10%, rgba(79, 119, 45, 0.45), transparent 60%),
+                     radial-gradient(700px 420px at -20% 0%, rgba(49, 87, 44, 0.5), transparent 60%);
+    --jj-superficie: #1a361a;
+    --jj-superficie-2: #20411f;
+    --jj-borde: #2d5029;
+    --jj-texto: #eef3d6;
+    --jj-tenue: #a3b583;
+
+    --jj-primario: #90A955;
+    --jj-primario-hover: #a3bd66;
+    --jj-primario-texto: #98b05c;
+    --jj-secundario: #4F772D;
+    --jj-suave: #31572C;
+    --jj-acento: #ECF39E;
+    --jj-sobre-primario: #132A13;
+    --jj-seleccion: #2a4d27;
+
+    --jj-ok: #7cd6b0;
+    --jj-bad: #ff8a7a;
+    --jj-warn: #f2c14e;
+    --jj-sobre-ok: #132A13;
+    --jj-sobre-bad: #132A13;
+    --jj-sobre-warn: #132A13;
+
+    --jj-hero: linear-gradient(140deg, #31572C 0%, #4F772D 55%, #7f954b 100%);
+    --jj-hero-texto: #f6f9dd;
+    --jj-hero-dato: rgba(19, 42, 19, 0.3);
+    --jj-tc-1: linear-gradient(135deg, #4F772D 0%, #6b843c 100%);
+    --jj-tc-2: linear-gradient(135deg, #0c1d0c 0%, #31572C 100%);
+    --jj-tc-3: linear-gradient(135deg, #31572C 0%, #4F772D 100%);
+    --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
+
+    --jj-seg-activo: #90A955;
+    --jj-seg-activo-texto: #132A13;
+    --jj-barra: rgba(19, 42, 19, 0.86);
+
+    --jj-sombra: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+    --bs-link-color-rgb: 152, 176, 92;
+    color-scheme: dark;
+}
+
+/* Cielo: Blue Slate 545E75 · Cool Sky 63ADF2 · Icy Blue A7CCED ·
+   Dusk Blue 304D6D · Steel Blue 82A0BC. Tema claro. */
+html[data-tema="cielo"] {
+    --jj-fondo: #E6F0FA;
+    --jj-fondo-deco: radial-gradient(900px 480px at 110% -10%, rgba(99, 173, 242, 0.28), transparent 60%),
+                     radial-gradient(700px 420px at -20% 0%, rgba(130, 160, 188, 0.24), transparent 60%);
+    --jj-superficie: #ffffff;
+    --jj-superficie-2: #f3f8fd;
+    --jj-borde: #d9e6f3;
+    --jj-texto: #1d324a;
+    --jj-tenue: #545E75;
+
+    --jj-primario: #63ADF2;
+    --jj-primario-hover: #4a9de8;
+    --jj-primario-texto: #1d68ad;
+    --jj-secundario: #304D6D;
+    --jj-suave: #A7CCED;
+    --jj-acento: #5d7fa0;
+    --jj-sobre-primario: #1d324a;
+    --jj-seleccion: #dcebfa;
+
+    --jj-ok: #198764;
+    --jj-bad: #c9405a;
+    --jj-warn: #c46f12;
+    --jj-sobre-ok: #ffffff;
+    --jj-sobre-bad: #ffffff;
+    --jj-sobre-warn: #ffffff;
+
+    --jj-hero: linear-gradient(140deg, #304D6D 0%, #2a6fb8 52%, #378ade 100%);
+    --jj-hero-texto: #ffffff;
+    --jj-hero-dato: rgba(29, 50, 74, 0.24);
+    --jj-tc-1: linear-gradient(135deg, #1e6bb8 0%, #2b7cc9 100%);
+    --jj-tc-2: linear-gradient(135deg, #434b5f 0%, #545E75 50%, #5d7fa0 100%);
+    --jj-tc-3: linear-gradient(135deg, #172a40 0%, #304D6D 100%);
+    --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
+
+    --jj-seg-activo: #ffffff;
+    --jj-seg-activo-texto: #304D6D;
+    --jj-barra: rgba(255, 255, 255, 0.84);
+
+    --jj-sombra: 0 1px 2px rgba(48, 77, 109, 0.05), 0 10px 28px -12px rgba(48, 77, 109, 0.18);
+    --bs-link-color-rgb: 29, 104, 173;
+    color-scheme: light;
+}
+
+/* Carmesí: Black 090809 · Pure Red F40000 · Cinnabar F44E3F ·
+   Salmon F4796B · Sweet Salmon F4998D. Tema oscuro. */
+html[data-tema="carmesi"] {
+    --jj-fondo: #090809;
+    --jj-fondo-deco: radial-gradient(900px 480px at 110% -10%, rgba(244, 0, 0, 0.3), transparent 60%),
+                     radial-gradient(700px 420px at -20% 0%, rgba(244, 78, 63, 0.16), transparent 60%);
+    --jj-superficie: #170f10;
+    --jj-superficie-2: #1f1315;
+    --jj-borde: #3a2224;
+    --jj-texto: #f8ebe9;
+    --jj-tenue: #b5958f;
+
+    --jj-primario: #F4998D;
+    --jj-primario-hover: #f8b3aa;
+    --jj-primario-texto: #F4998D;
+    --jj-secundario: #F4796B;
+    --jj-suave: #4a1416;
+    --jj-acento: #F4998D;
+    --jj-sobre-primario: #090809;
+    --jj-seleccion: #35171a;
+
+    --jj-ok: #4fd1a6;
+    --jj-bad: #ff3b3b;
+    --jj-warn: #f6b13c;
+    --jj-sobre-ok: #090809;
+    --jj-sobre-bad: #ffffff;
+    --jj-sobre-warn: #090809;
+
+    --jj-hero: linear-gradient(140deg, #F44E3F 0%, #F40000 45%, #9e0006 100%);
+    --jj-hero-texto: #ffffff;
+    --jj-hero-dato: rgba(9, 8, 9, 0.24);
+    --jj-tc-1: linear-gradient(135deg, #9e0006 0%, #F40000 100%);
+    --jj-tc-2: linear-gradient(135deg, #2e1417 0%, #4a161a 55%, #7a0a10 100%);
+    --jj-tc-3: linear-gradient(135deg, #c4473a 0%, #e2685a 100%);
+    --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
+
+    --jj-seg-activo: #F4998D;
+    --jj-seg-activo-texto: #090809;
+    --jj-barra: rgba(23, 15, 16, 0.86);
+
+    --jj-sombra: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 30px -14px rgba(0, 0, 0, 0.7);
+    --bs-link-color-rgb: 244, 153, 141;
+    color-scheme: dark;
+}
+
+/* Oliva: Lime Cream ECFEAA · Pale Amber E2DE84 · Dry Sage A6A670 ·
+   Grey Olive 86836D · Dim Grey 626267. Tema claro. */
+html[data-tema="oliva"] {
+    --jj-fondo: #F2F4DD;
+    --jj-fondo-deco: radial-gradient(900px 480px at 110% -10%, rgba(236, 254, 170, 0.7), transparent 60%),
+                     radial-gradient(700px 420px at -20% 0%, rgba(226, 222, 132, 0.32), transparent 60%);
+    --jj-superficie: #FEFEF7;
+    --jj-superficie-2: #F7F8EA;
+    --jj-borde: #E3E5C9;
+    --jj-texto: #2E2E33;
+    --jj-tenue: #66634F;
+
+    --jj-primario: #737440;
+    --jj-primario-hover: #626331;
+    --jj-primario-texto: #585927;
+    --jj-secundario: #86836D;
+    --jj-suave: #E2DE84;
+    --jj-acento: #9E952E;
+    --jj-sobre-primario: #ffffff;
+    --jj-seleccion: #EEF6CC;
+
+    --jj-ok: #2F7F62;
+    --jj-bad: #B04A36;
+    --jj-warn: #AD6E1A;
+    --jj-sobre-ok: #ffffff;
+    --jj-sobre-bad: #ffffff;
+    --jj-sobre-warn: #ffffff;
+
+    --jj-hero: linear-gradient(140deg, #A6A670 0%, #E2DE84 55%, #ECFEAA 100%);
+    --jj-hero-texto: #2E2E33;
+    --jj-hero-dato: rgba(255, 255, 255, 0.3);
+    --jj-tc-1: linear-gradient(135deg, #575829 0%, #737440 100%);
+    --jj-tc-2: linear-gradient(135deg, #3c3c41 0%, #626267 100%);
+    --jj-tc-3: linear-gradient(135deg, #4d4b3b 0%, #86836D 55%, #9a8634 100%);
+    --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
+
+    --jj-seg-activo: #ECFEAA;
+    --jj-seg-activo-texto: #3B3C1A;
+    --jj-barra: rgba(254, 254, 247, 0.86);
+
+    --jj-sombra: 0 1px 2px rgba(77, 75, 59, 0.05), 0 10px 28px -12px rgba(77, 75, 59, 0.2);
+    --bs-link-color-rgb: 88, 89, 39;
+    color-scheme: light;
+}
+
+/* Frambuesa: White FFFFFF · Ivory Mist FFF8E8 · Jasmine FCD581 ·
+   Raspberry D52941 · Dark Amaranth 990D35. Tema claro. */
+html[data-tema="frambuesa"] {
+    --jj-fondo: #FFF8E8;
+    --jj-fondo-deco: radial-gradient(900px 480px at 110% -10%, rgba(252, 213, 129, 0.55), transparent 60%),
+                     radial-gradient(700px 420px at -20% 0%, rgba(213, 41, 65, 0.1), transparent 60%);
+    --jj-superficie: #ffffff;
+    --jj-superficie-2: #fffaf0;
+    --jj-borde: #f1e2c6;
+    --jj-texto: #3b1421;
+    --jj-tenue: #84606a;
+
+    --jj-primario: #D52941;
+    --jj-primario-hover: #990D35;
+    --jj-primario-texto: #b71b3b;
+    --jj-secundario: #990D35;
+    --jj-suave: #FCD581;
+    --jj-acento: #990D35;
+    --jj-sobre-primario: #ffffff;
+    --jj-seleccion: #fdecc4;
+
+    --jj-ok: #13896b;
+    --jj-bad: #d9531f;
+    --jj-warn: #b36d08;
+    --jj-sobre-ok: #ffffff;
+    --jj-sobre-bad: #ffffff;
+    --jj-sobre-warn: #3b1421;
+
+    --jj-hero: linear-gradient(140deg, #D52941 0%, #b71b3b 50%, #990D35 100%);
+    --jj-hero-texto: #FFF8E8;
+    --jj-hero-dato: rgba(0, 0, 0, 0.18);
+    --jj-tc-1: linear-gradient(135deg, #990D35 0%, #D52941 100%);
+    --jj-tc-2: linear-gradient(135deg, #7f5405 0%, #946708 55%, #a3760c 100%);
+    --jj-tc-3: linear-gradient(135deg, #3b1421 0%, #6b0f2c 100%);
+    --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
+
+    --jj-seg-activo: #FCD581;
+    --jj-seg-activo-texto: #990D35;
+    --jj-barra: rgba(255, 255, 255, 0.86);
+
+    --jj-sombra: 0 1px 2px rgba(59, 20, 33, 0.05), 0 10px 28px -12px rgba(59, 20, 33, 0.16);
+    --bs-link-color-rgb: 183, 27, 59;
+    color-scheme: light;
+}
+
+/* Eléctrico: Jet Black 31393C · Crayola Blue 2176FF · Blue Bell 33A1FD ·
+   Golden Pollen FDCA40 · Carrot Orange F79824. Tema oscuro. */
+html[data-tema="electrico"] {
+    --jj-fondo: #1b2022;
+    --jj-fondo-deco: radial-gradient(900px 480px at 110% -10%, rgba(33, 118, 255, 0.32), transparent 60%),
+                     radial-gradient(700px 420px at -20% 0%, rgba(247, 152, 36, 0.14), transparent 60%);
+    --jj-superficie: #262d30;
+    --jj-superficie-2: #31393C;
+    --jj-borde: #3d474b;
+    --jj-texto: #eef2f5;
+    --jj-tenue: #a2adb2;
+
+    --jj-primario: #2176FF;
+    --jj-primario-hover: #3b86ff;
+    --jj-primario-texto: #4dadfd;
+    --jj-secundario: #33A1FD;
+    --jj-suave: #31393C;
+    --jj-acento: #FDCA40;
+    --jj-sobre-primario: #ffffff;
+    --jj-seleccion: #233a5c;
+
+    --jj-ok: #3ddc97;
+    --jj-bad: #ff5c6c;
+    --jj-warn: #F79824;
+    --jj-sobre-ok: #1b2022;
+    --jj-sobre-bad: #1b2022;
+    --jj-sobre-warn: #1b2022;
+
+    --jj-hero: linear-gradient(140deg, #1452d4 0%, #2176FF 55%, #2c8ef3 100%);
+    --jj-hero-texto: #ffffff;
+    --jj-hero-dato: rgba(0, 0, 0, 0.22);
+    --jj-tc-1: linear-gradient(135deg, #33A1FD 0%, #8ccbfe 100%);
+    --jj-tc-2: linear-gradient(135deg, #F79824 0%, #FDCA40 100%);
+    --jj-tc-3: linear-gradient(135deg, #9ca8ad 0%, #d3d9dc 100%);
+    --jj-tc-texto: #1b2022;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.2);
+
+    --jj-seg-activo: #33A1FD;
+    --jj-seg-activo-texto: #1b2022;
+    --jj-barra: rgba(27, 32, 34, 0.86);
+
+    --jj-sombra: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+    --bs-link-color-rgb: 77, 173, 253;
+    color-scheme: dark;
+}
+
+/* ── 2. Puente con Bootstrap ──────────────────────────────────────────────── */
+/* html[data-tema] gana en especificidad a :root y a [data-bs-theme], así que
+   los componentes de Bootstrap heredan el tema sin tocar uno por uno. */
+
+html[data-tema] {
+    --bs-body-font-family: var(--jj-fuente);
+    --bs-body-bg: var(--jj-fondo);
+    --bs-body-color: var(--jj-texto);
+    --bs-emphasis-color: var(--jj-texto);
+    --bs-heading-color: var(--jj-texto);
+    --bs-secondary-color: var(--jj-tenue);
+    --bs-tertiary-color: var(--jj-tenue);
+    --bs-secondary-bg: var(--jj-superficie-2);
+    --bs-tertiary-bg: var(--jj-superficie-2);
+    --bs-border-color: var(--jj-borde);
+    --bs-link-color: var(--jj-primario-texto);
+    --bs-link-hover-color: var(--jj-primario-texto);
+    --bs-focus-ring-color: color-mix(in srgb, var(--jj-primario) 30%, transparent);
+}
+
+/* ── 3. Base y armazón ────────────────────────────────────────────────────── */
 
 body {
     font-family: var(--jj-fuente);
-    background-color: var(--jj-fondo);
-    color: var(--jj-azul);
+    background: var(--jj-fondo-deco), var(--jj-fondo);
+    background-attachment: fixed;
+    color: var(--jj-texto);
     -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
 }
 
-h1, h2, h3, h4, h5, h6,
-.h1, .h2, .h3, .h4, .h5, .h6 {
+h1, h2, h3, h4, h5, h6 {
     font-family: var(--jj-fuente);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
 }
 
 /* Los importes se leen mejor con cifras de ancho fijo: las columnas cuadran. */
-.kpi-valor,
-#tabla-transacciones td,
-.table td {
+.hero-valor, .kpi-valor, .tc-deuda, .monto-input, .table td,
+#tabla-transacciones td {
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum";
 }
 
-/* ── 2. Tarjetas KPI ─────────────────────────────────────────────────────── */
-
-/* Se cualifica con .card para ganar a la regla genérica `.card { border: 0 }`
-   de más abajo, que si no anula este borde lateral. */
-.card.kpi-card {
-    border: 0;
-    border-radius: var(--jj-radio);
-    /* --kpi-color lo inyecta kpi_card() en app.py con el color de cada tarjeta */
-    border-left: 4px solid var(--kpi-color, var(--jj-gris));
-    box-shadow: var(--jj-sombra);
-    transition: transform var(--jj-transicion), box-shadow var(--jj-transicion);
+.app {
+    min-height: 100vh;
+    min-height: 100dvh;
 }
 
-.kpi-card:hover {
-    transform: translateY(-3px);
-    box-shadow: var(--jj-sombra-hover);
+.contenido {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 16px 16px calc(104px + env(safe-area-inset-bottom));
+}
+
+/* Una vista a la vez. Sin data-vista (primera visita), se ve Inicio. */
+.vista {
+    display: none;
+    animation: aparecer 0.22s ease both;
+}
+
+html:not([data-vista]) #vista-inicio,
+html[data-vista="inicio"] #vista-inicio,
+html[data-vista="movimientos"] #vista-movimientos,
+html[data-vista="registrar"] #vista-registrar,
+html[data-vista="cuentas"] #vista-cuentas,
+html[data-vista="plan"] #vista-plan {
+    display: block;
+}
+
+.vista-estrecha {
+    max-width: 640px;
+    margin: 0 auto;
+}
+
+@keyframes aparecer {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: none; }
+}
+
+.pie {
+    text-align: center;
+    color: var(--jj-tenue);
+    font-size: 0.72rem;
+    padding: 18px 0 6px;
+}
+
+/* ── 4. Barra superior y barra de pestañas ────────────────────────────────── */
+
+.barra-superior {
+    position: sticky;
+    top: 0;
+    z-index: 1020;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+    background: color-mix(in srgb, var(--jj-fondo) 80%, transparent);
+    -webkit-backdrop-filter: saturate(1.6) blur(14px);
+    backdrop-filter: saturate(1.6) blur(14px);
+    border-bottom: 1px solid color-mix(in srgb, var(--jj-borde) 70%, transparent);
+}
+
+.barra-izq, .barra-der {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.barra-der { gap: 8px; }
+
+.avatar {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 14px;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 1.05rem;
+    background: var(--jj-hero);
+    color: var(--jj-hero-texto);
+}
+
+.saludo {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+    min-width: 0;
+}
+
+.saludo strong {
+    font-size: 1rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.marca {
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--jj-primario-texto);
+}
+
+.btn-icono {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 13px;
+    border: 1px solid var(--jj-borde);
+    background: var(--jj-superficie);
+    color: var(--jj-texto);
+    text-decoration: none;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: transform 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.btn-icono:hover {
+    color: var(--jj-primario-texto);
+}
+
+.btn-icono:active {
+    transform: scale(0.92);
+}
+
+.barra-pestanas {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1030;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: end;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    background: var(--jj-barra);
+    -webkit-backdrop-filter: saturate(1.6) blur(18px);
+    backdrop-filter: saturate(1.6) blur(18px);
+    border-top: 1px solid var(--jj-borde);
+}
+
+.tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-height: 52px;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: var(--jj-tenue);
+    font-size: 0.66rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.tab-icono {
+    width: 46px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    font-size: 1.05rem;
+    transition: background-color 160ms ease, color 160ms ease, transform 160ms ease;
+}
+
+.tab:active .tab-icono {
+    transform: scale(0.9);
+}
+
+html:not([data-vista]) .tab-inicio,
+html[data-vista="inicio"] .tab-inicio,
+html[data-vista="movimientos"] .tab-movimientos,
+html[data-vista="cuentas"] .tab-cuentas,
+html[data-vista="plan"] .tab-plan {
+    color: var(--jj-primario-texto);
+}
+
+html:not([data-vista]) .tab-inicio .tab-icono,
+html[data-vista="inicio"] .tab-inicio .tab-icono,
+html[data-vista="movimientos"] .tab-movimientos .tab-icono,
+html[data-vista="cuentas"] .tab-cuentas .tab-icono,
+html[data-vista="plan"] .tab-plan .tab-icono {
+    background: color-mix(in srgb, var(--jj-primario) 16%, transparent);
+}
+
+/* Registrar es la acción de todos los días: botón central, más grande. */
+.tab-registrar .tab-icono {
+    width: 56px;
+    height: 56px;
+    margin-top: -26px;
+    border-radius: 19px;
+    background: var(--jj-hero);
+    color: var(--jj-hero-texto);
+    font-size: 1.35rem;
+    box-shadow: 0 12px 26px -8px color-mix(in srgb, var(--jj-primario) 70%, transparent);
+}
+
+html[data-vista="registrar"] .tab-registrar {
+    color: var(--jj-primario-texto);
+}
+
+html[data-vista="registrar"] .tab-registrar .tab-icono {
+    transform: rotate(45deg);
+}
+
+/* ── 5. Bloques, títulos y textos ─────────────────────────────────────────── */
+
+.bloque {
+    background: var(--jj-superficie);
+    border: 1px solid color-mix(in srgb, var(--jj-borde) 60%, transparent);
+    border-radius: var(--jj-radio);
+    box-shadow: var(--jj-sombra);
+    padding: 16px;
+    margin-bottom: 14px;
+}
+
+.bloque-cabecera {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.bloque-titulo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 800;
+    font-size: 1rem;
+    letter-spacing: -0.01em;
+    min-width: 0;
+}
+
+.bloque-titulo-texto {
+    min-width: 0;
+}
+
+.bloque-titulo > i {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border-radius: 11px;
+    font-size: 0.85rem;
+    color: var(--jj-primario-texto);
+    background: color-mix(in srgb, var(--jj-primario) 14%, transparent);
+}
+
+.tenue {
+    color: var(--jj-tenue);
+    font-weight: 500;
+}
+
+.txt-ok   { color: var(--jj-ok); }
+.txt-bad  { color: var(--jj-bad); }
+.txt-warn { color: var(--jj-warn); }
+
+/* ── 6. Inicio ────────────────────────────────────────────────────────────── */
+
+.hero {
+    position: relative;
+    overflow: hidden;
+    padding: 20px;
+    margin-bottom: 14px;
+    border-radius: 26px;
+    background: var(--jj-hero);
+    color: var(--jj-hero-texto);
+    box-shadow: 0 22px 44px -22px color-mix(in srgb, var(--jj-primario) 80%, transparent);
+}
+
+.hero::before,
+.hero::after {
+    content: "";
+    position: absolute;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--jj-hero-texto) 12%, transparent);
+    pointer-events: none;
+}
+
+.hero::before { width: 240px; height: 240px; top: -110px; right: -70px; }
+.hero::after  { width: 140px; height: 140px; bottom: -70px; left: 30%; }
+
+.hero > * { position: relative; }
+
+.hero-etiqueta {
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    opacity: 0.88;
+}
+
+.hero-valor {
+    margin: 2px 0 16px;
+    font-size: clamp(2rem, 9.5vw, 2.9rem);
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    line-height: 1.1;
+    word-break: break-word;
+}
+
+.hero-datos {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.hero-dato {
+    min-width: 0;
+    padding: 9px 10px;
+    border-radius: 14px;
+    background: var(--jj-hero-dato);
+}
+
+.hero-dato-etiqueta {
+    display: block;
+    font-size: 0.66rem;
+    font-weight: 700;
+    opacity: 0.9;
+    white-space: nowrap;
+}
+
+.hero-dato-valor {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.periodo {
+    margin-bottom: 14px;
+}
+
+.rango-activo {
+    margin: 8px 2px 2px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--jj-primario-texto);
+}
+
+.periodo small {
+    font-size: 0.72rem;
+    margin: 0 2px;
+}
+
+.kpis {
+    margin-bottom: 14px;
+}
+
+.kpi-card {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    padding: 12px 14px 12px 16px;
+    background: var(--jj-superficie);
+    border: 1px solid color-mix(in srgb, var(--jj-borde) 60%, transparent);
+    border-radius: 18px;
+    box-shadow: var(--jj-sombra);
+}
+
+/* --kpi-color lo inyecta kpi_card() en app.py con el color de cada tarjeta */
+.kpi-card::before {
+    content: "";
+    position: absolute;
+    inset: 12px auto 12px 0;
+    width: 4px;
+    border-radius: 0 4px 4px 0;
+    background: var(--kpi-color, var(--jj-tenue));
+}
+
+.kpi-cabecera {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
 }
 
 .kpi-icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-    width: 3.25rem;
-    height: 3.25rem;
-    border-radius: 50%;
-    /* color-mix degrada con elegancia: si el navegador no lo soporta, queda el
-       gris claro del fallback anterior en la cascada. */
-    background-color: rgba(44, 62, 80, 0.06);
-    background-color: color-mix(in srgb, var(--kpi-color, #2c3e50) 12%, transparent);
+    flex: none;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    font-size: 0.78rem;
+    color: var(--kpi-color);
+    background: color-mix(in srgb, var(--kpi-color, var(--jj-tenue)) 16%, transparent);
 }
 
 .kpi-titulo {
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    margin: 0;
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
     line-height: 1.2;
+    text-transform: uppercase;
+    color: var(--jj-tenue);
 }
 
 .kpi-valor {
-    /* clamp evita que un importe largo desborde la tarjeta en móvil */
-    font-size: clamp(1.15rem, 4.2vw, 1.6rem);
+    margin: 0;
+    font-size: clamp(1rem, 4.6vw, 1.45rem);
     font-weight: 800;
+    letter-spacing: -0.02em;
     line-height: 1.25;
     word-break: break-word;
 }
 
-/* ── 3. Tarjetas y cabeceras ─────────────────────────────────────────────── */
+.kpi-sub {
+    display: block;
+    margin-top: 4px;
+    font-size: 0.7rem;
+    line-height: 1.35;
+    color: var(--jj-tenue);
+}
 
-.card {
+/* Avisos de Inicio (tarjetas por cortar o por pagar). Llevan a Cuentas. */
+.avisos {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.aviso {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 12px 14px;
+    text-align: left;
     border: 0;
-    border-radius: var(--jj-radio);
+    border-left: 4px solid var(--t);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--t) 14%, var(--jj-superficie));
+    color: var(--jj-texto);
+    cursor: pointer;
 }
 
-.card-header {
-    background-color: #fff;
-    border-bottom: 1px solid rgba(44, 62, 80, 0.08);
+.aviso > i:first-child {
+    font-size: 1.1rem;
+    color: var(--t);
+}
+
+.aviso-texto {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    font-size: 0.84rem;
+    line-height: 1.35;
+}
+
+.aviso-flecha {
+    color: var(--jj-tenue);
+    font-size: 0.8rem;
+}
+
+.aviso-ok,   .pastilla-ok,   .tono-ok   { --t: var(--jj-ok); }
+.aviso-warn, .pastilla-warn, .tono-warn { --t: var(--jj-warn); }
+.aviso-bad,  .pastilla-bad,  .tono-bad  { --t: var(--jj-bad); }
+.pastilla-tenue { --t: var(--jj-tenue); }
+
+.pastilla {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    color: var(--t);
+    background: color-mix(in srgb, var(--t) 16%, transparent);
+}
+
+/* ── 7. Controles ─────────────────────────────────────────────────────────── */
+
+/* Selector segmentado (dbc.RadioItems con los radios escondidos). */
+.segmentado {
+    display: flex;
+    gap: 4px;
+    width: 100%;
+    padding: 4px;
+    border-radius: 15px;
+    background: var(--jj-superficie-2);
+    border: 1px solid var(--jj-borde);
+}
+
+.segmentado .form-check {
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+}
+
+.segmentado .segmento {
+    display: block;
+    padding: 9px 6px;
+    border-radius: 11px;
+    text-align: center;
+    font-size: 0.84rem;
     font-weight: 700;
-    border-top-left-radius: var(--jj-radio) !important;
-    border-top-right-radius: var(--jj-radio) !important;
-}
-
-/* Período activo junto al título de cada tarjeta */
-#periodo-barras, #periodo-donut, #periodo-semaforo {
-    font-size: 0.85rem;
+    color: var(--jj-tenue);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
 }
 
-/* ── 4. Formularios (optimizado móvil) ───────────────────────────────────── */
+.segmentado .segmento.activo {
+    background: var(--jj-seg-activo);
+    color: var(--jj-seg-activo-texto);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 4px 10px -4px rgba(0, 0, 0, 0.18);
+}
 
-.form-label {
+.segmentado .btn-check:focus-visible + .segmento {
+    outline: 3px solid color-mix(in srgb, var(--jj-primario) 50%, transparent);
+    outline-offset: 1px;
+}
+
+/* El tipo se pinta de su color: verde entra, rojo sale, primario se mueve. */
+.segmentado-tipo .form-check:nth-child(1) .segmento.activo { background: var(--jj-ok);  color: var(--jj-sobre-ok); }
+.segmentado-tipo .form-check:nth-child(2) .segmento.activo { background: var(--jj-bad); color: var(--jj-sobre-bad); }
+.segmentado-tipo .form-check:nth-child(3) .segmento.activo { background: var(--jj-primario); color: var(--jj-sobre-primario); }
+
+.campo {
+    margin-bottom: 12px;
+}
+
+.campo-etiqueta {
+    margin-bottom: 5px;
+    font-size: 0.74rem;
     font-weight: 700;
-    font-size: 0.88rem;
-    margin-bottom: 0.25rem;
+    letter-spacing: 0.02em;
+    color: var(--jj-tenue);
 }
 
-.form-control, .form-select, .input-group-text {
-    border-radius: 0.5rem;
-    border-color: rgba(44, 62, 80, 0.15);
+.form-control,
+.form-select {
+    min-height: 48px;
+    border-radius: 13px;
+    border: 1px solid var(--jj-borde);
+    background-color: var(--jj-superficie-2);
+    color: var(--jj-texto);
+    /* < 16px hace que iOS Safari haga zoom al enfocar el campo */
+    font-size: 16px;
 }
 
-.form-control:focus, .form-select:focus {
-    border-color: var(--jj-verde);
-    box-shadow: 0 0 0 0.2rem rgba(46, 204, 113, 0.2);
+.form-control::placeholder {
+    color: var(--jj-tenue);
+    opacity: 0.8;
+}
+
+.form-control:focus,
+.form-select:focus {
+    background-color: var(--jj-superficie);
+    color: var(--jj-texto);
+    border-color: var(--jj-primario);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--jj-primario) 22%, transparent);
+}
+
+.form-select option {
+    background: var(--jj-superficie);
+    color: var(--jj-texto);
 }
 
 .btn {
-    border-radius: 0.5rem;
+    border-radius: 14px;
     font-weight: 700;
+    min-height: 46px;
+    padding-inline: 16px;
+    transition: transform 120ms ease, background-color 160ms ease,
+                border-color 160ms ease, color 160ms ease;
 }
 
-/* Objetivos táctiles cómodos en el formulario de registro */
-#formulario .form-control,
-#formulario .form-select,
-#config-presupuesto .form-control,
-#config-presupuesto .form-select {
-    min-height: 2.75rem;
+.btn:active:not(:disabled) {
+    transform: scale(0.98);
 }
 
-/* ── 5. Tabla de historial ───────────────────────────────────────────────── */
+.btn-sm { min-height: 36px; border-radius: 11px; }
+
+html[data-tema] .btn-primary {
+    --bs-btn-bg: var(--jj-primario);
+    --bs-btn-border-color: var(--jj-primario);
+    --bs-btn-color: var(--jj-sobre-primario);
+    --bs-btn-hover-bg: var(--jj-primario-hover);
+    --bs-btn-hover-border-color: var(--jj-primario-hover);
+    --bs-btn-hover-color: var(--jj-sobre-primario);
+    --bs-btn-active-bg: var(--jj-primario-hover);
+    --bs-btn-active-border-color: var(--jj-primario-hover);
+    --bs-btn-active-color: var(--jj-sobre-primario);
+    --bs-btn-disabled-bg: var(--jj-primario);
+    --bs-btn-disabled-border-color: var(--jj-primario);
+    --bs-btn-disabled-color: var(--jj-sobre-primario);
+}
+
+html[data-tema] .btn-success,
+html[data-tema] .btn-warning,
+html[data-tema] .btn-danger {
+    --bs-btn-bg: var(--c);
+    --bs-btn-border-color: var(--c);
+    --bs-btn-color: var(--sc);
+    --bs-btn-hover-bg: color-mix(in srgb, var(--c) 88%, #000);
+    --bs-btn-hover-border-color: color-mix(in srgb, var(--c) 88%, #000);
+    --bs-btn-hover-color: var(--sc);
+    --bs-btn-active-bg: color-mix(in srgb, var(--c) 80%, #000);
+    --bs-btn-active-border-color: color-mix(in srgb, var(--c) 80%, #000);
+    --bs-btn-active-color: var(--sc);
+    --bs-btn-disabled-bg: var(--c);
+    --bs-btn-disabled-border-color: var(--c);
+}
+
+html[data-tema] .btn-outline-success,
+html[data-tema] .btn-outline-danger,
+html[data-tema] .btn-outline-primary {
+    --bs-btn-color: var(--ct, var(--c));
+    --bs-btn-border-color: color-mix(in srgb, var(--c) 55%, transparent);
+    --bs-btn-hover-bg: var(--c);
+    --bs-btn-hover-border-color: var(--c);
+    --bs-btn-hover-color: var(--sc);
+    --bs-btn-active-bg: var(--c);
+    --bs-btn-active-border-color: var(--c);
+    --bs-btn-active-color: var(--sc);
+    --bs-btn-disabled-color: var(--ct, var(--c));
+    --bs-btn-disabled-border-color: color-mix(in srgb, var(--c) 40%, transparent);
+}
+
+/* --c es el color del botón y --sc el de su texto encima. */
+html[data-tema] .btn-success, html[data-tema] .btn-outline-success { --c: var(--jj-ok);  --sc: var(--jj-sobre-ok); }
+html[data-tema] .btn-warning { --c: var(--jj-warn); --sc: var(--jj-sobre-warn); }
+html[data-tema] .btn-danger,  html[data-tema] .btn-outline-danger  { --c: var(--jj-bad); --sc: var(--jj-sobre-bad); }
+html[data-tema] .btn-outline-primary { --c: var(--jj-primario); --sc: var(--jj-sobre-primario); --ct: var(--jj-primario-texto); }
+
+html[data-tema] .btn-secondary {
+    --bs-btn-bg: var(--jj-superficie-2);
+    --bs-btn-border-color: var(--jj-borde);
+    --bs-btn-color: var(--jj-texto);
+    --bs-btn-hover-bg: var(--jj-seleccion);
+    --bs-btn-hover-border-color: var(--jj-borde);
+    --bs-btn-hover-color: var(--jj-texto);
+    --bs-btn-active-bg: var(--jj-seleccion);
+    --bs-btn-active-border-color: var(--jj-borde);
+    --bs-btn-active-color: var(--jj-texto);
+    --bs-btn-disabled-bg: var(--jj-superficie-2);
+    --bs-btn-disabled-border-color: var(--jj-borde);
+    --bs-btn-disabled-color: var(--jj-tenue);
+}
+
+.fila-botones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.btn-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--jj-borde);
+    background: var(--jj-superficie-2);
+    color: var(--jj-texto);
+    font-size: 0.76rem;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+/* ── 8. Registrar ─────────────────────────────────────────────────────────── */
+
+.monto-grande {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 14px 0 14px;
+    padding: 14px 8px 12px;
+    border-radius: 18px;
+    background: var(--jj-superficie-2);
+    border: 1.5px solid var(--jj-borde);
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.monto-grande:focus-within {
+    border-color: var(--jj-primario);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--jj-primario) 18%, transparent);
+}
+
+.monto-prefijo {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--jj-tenue);
+}
+
+.form-control.monto-input,
+.form-control.monto-input:focus {
+    width: 100%;
+    max-width: 280px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    text-align: center;
+    font-size: clamp(2.2rem, 11vw, 3rem);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    color: var(--jj-texto);
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+
+.monto-input::-webkit-outer-spin-button,
+.monto-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.zona-factura {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 52px;
+    margin-bottom: 12px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border: 1.5px dashed color-mix(in srgb, var(--jj-primario) 55%, var(--jj-borde));
+    background: color-mix(in srgb, var(--jj-primario) 7%, transparent);
+    color: var(--jj-primario-texto);
+    font-size: 0.9rem;
+    text-align: center;
+    cursor: pointer;
+    transition: background-color 160ms ease;
+}
+
+.zona-factura:hover {
+    background: color-mix(in srgb, var(--jj-primario) 13%, transparent);
+}
+
+.btn-principal {
+    min-height: 56px;
+    margin-top: 6px;
+    border-radius: 17px;
+    font-size: 1.05rem;
+}
+
+.guia {
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    border-radius: var(--jj-radio);
+    background: var(--jj-superficie);
+    border: 1px solid color-mix(in srgb, var(--jj-borde) 60%, transparent);
+    font-size: 0.86rem;
+}
+
+.guia summary {
+    font-weight: 700;
+    cursor: pointer;
+    color: var(--jj-primario-texto);
+}
+
+.guia ul {
+    margin: 10px 0 0;
+    padding-left: 18px;
+    color: var(--jj-texto);
+}
+
+.guia li { margin-bottom: 6px; }
+
+.guia code {
+    color: var(--jj-primario-texto);
+    background: var(--jj-superficie-2);
+    padding: 1px 6px;
+    border-radius: 6px;
+}
+
+/* ── 9. Movimientos ───────────────────────────────────────────────────────── */
+
+.buscador {
+    margin-bottom: 10px;
+}
+
+.filtros {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+}
 
 #tabla-transacciones .dash-spreadsheet-container {
-    border-radius: 0.5rem;
+    border-radius: 14px;
     overflow: hidden;
+    border: 1px solid var(--jj-borde);
 }
 
 #tabla-transacciones .dash-cell,
@@ -165,129 +1234,521 @@ h1, h2, h3, h4, h5, h6,
     height: auto;
 }
 
-/* Los importes alineados a la derecha se comparan de un vistazo */
-#tabla-transacciones .dash-cell.column-8,
-#tabla-transacciones .dash-header.column-8 {
-    text-align: right !important;
+/* La fecha y el monto nunca se parten en dos líneas. */
+#tabla-transacciones [data-dash-column="Fecha"],
+#tabla-transacciones [data-dash-column="Monto"] {
+    white-space: nowrap !important;
 }
 
-/* ── 6. Semáforo de presupuesto ──────────────────────────────────────────── */
-
-#tabla-presupuesto-semaforo .badge {
-    letter-spacing: 0.04em;
-    font-size: 0.72rem;
+#tabla-transacciones td.dash-select-cell,
+#tabla-transacciones th.dash-select-header {
+    background-color: var(--jj-superficie) !important;
+    border-bottom: 1px solid var(--jj-borde) !important;
+    width: 34px;
+    /* La celda es más estrecha que el radio con su relleno: sin esto asoma
+       la elipsis («…») de style_cell junto a cada círculo. */
+    text-overflow: clip !important;
 }
 
-#tabla-presupuesto-semaforo td,
-#tabla-presupuesto-semaforo th {
+/* Dash le aplica style_cell, no style_header: sin esto la esquina de la
+   cabecera sale del color de las filas. */
+#tabla-transacciones th.dash-select-header {
+    background-color: var(--jj-superficie-2) !important;
+}
+
+/* Radios dibujados con el tema: los del navegador en modo oscuro son discos
+   grises que no pegan con ninguna paleta. */
+#tabla-transacciones input[type="radio"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    border-radius: 50%;
+    border: 2px solid var(--jj-tenue);
+    background: var(--jj-superficie-2);
+    cursor: pointer;
     vertical-align: middle;
 }
 
-/* ── 7. Navbar y footer ──────────────────────────────────────────────────── */
-
-.navbar {
-    border-radius: 0;
+#tabla-transacciones input[type="radio"]:checked {
+    border-color: var(--jj-primario);
+    background: radial-gradient(circle, var(--jj-primario) 0 4px, var(--jj-superficie-2) 5px);
 }
 
-.navbar .navbar-brand {
-    letter-spacing: -0.02em;
+/* La fila elegida con el círculo se tiñe entera. {"state": "selected"} de
+   style_data_conditional solo marca la celda activa, no la fila elegida. */
+#tabla-transacciones tr:has(input[type="radio"]:checked) td {
+    background-color: var(--jj-seleccion) !important;
 }
 
-/* ── Cinta compacta en el móvil ──────────────────────────────────────────── */
-/* La clase la pone y la quita assets/navbar.js según el scroll. La cinta va
-   fija arriba, y a tamaño completo se come media pantalla de un teléfono justo
-   cuando estás leyendo la tabla. */
-
-.btn-expandir-navbar {
-    display: none;            /* solo aparece encogida y en móvil */
-    margin-left: auto;
-    border: 0;
-    border-radius: 0.5rem;
-    padding: 0.25rem 0.6rem;
-    background: rgba(255, 255, 255, 0.15);
-    color: #fff;
-    font-size: 0.9rem;
-    line-height: 1;
+#tabla-transacciones .previous-next-container {
+    padding: 8px 4px 0;
+    color: var(--jj-tenue);
 }
 
-.btn-expandir-navbar:hover,
-.btn-expandir-navbar:focus-visible {
-    background: rgba(255, 255, 255, 0.28);
+#tabla-transacciones .previous-next-container button {
+    border: 1px solid var(--jj-borde);
+    border-radius: 10px;
+    background: var(--jj-superficie-2);
+    color: var(--jj-texto);
+    min-width: 34px;
+    min-height: 34px;
 }
 
-@media (max-width: 767.98px) {
-    .navbar {
-        transition: padding 0.18s ease;
-    }
+#tabla-transacciones .previous-next-container input {
+    background: var(--jj-superficie-2);
+    color: var(--jj-texto);
+    border: 1px solid var(--jj-borde);
+    border-radius: 8px;
+}
 
-    .navbar.navbar-compacta {
-        padding-top: 0.3rem;
-        padding-bottom: 0.3rem;
-        min-height: 0;
-    }
+#tabla-transacciones .dash-spreadsheet-inner td.focused {
+    background-color: var(--jj-seleccion) !important;
+}
 
-    /* Encogida queda el icono y el botón de expandir; el resto se va. */
-    .navbar.navbar-compacta .navbar-brand {
-        font-size: 1rem !important;
-    }
-
-    .navbar.navbar-compacta .marca-texto {
+/* En el teléfono la tabla enseña solo lo que se lee de un vistazo: fecha,
+   categoría, detalle y monto. Lo demás vuelve en pantallas más anchas. */
+@media (max-width: 991.98px) {
+    #tabla-transacciones [data-dash-column="ID_Tx"],
+    #tabla-transacciones [data-dash-column="Subcategoria"] {
         display: none;
     }
-
-    .navbar.navbar-compacta .navbar-nav {
-        display: none;
-    }
-
-    .navbar.navbar-compacta .btn-expandir-navbar {
-        display: inline-flex;
-        align-items: center;
-    }
 }
-
-footer .small, footer p {
-    font-size: 0.85rem;
-}
-
-/* ── 8. Responsive ───────────────────────────────────────────────────────── */
 
 @media (max-width: 575.98px) {
-    .kpi-icon {
-        width: 2.75rem;
-        height: 2.75rem;
+    #tabla-transacciones [data-dash-column="Detalle"],
+    #tabla-transacciones [data-dash-column="Responsable"],
+    #tabla-transacciones [data-dash-column="Tipo"],
+    #tabla-transacciones [data-dash-column="Cuenta_Origen"] {
+        display: none;
     }
+}
 
-    .kpi-icon .fa-2x {
-        font-size: 1.4em;
-    }
+/* ── 10. Tarjetas de crédito y gestión ────────────────────────────────────── */
 
-    .card-header {
-        font-size: 0.95rem;
-    }
+.carrusel {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: min(86%, 340px);
+    gap: 12px;
+    margin: 0 -16px;
+    padding: 2px 16px 8px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: 16px;
+    scrollbar-width: none;
+}
 
-    /* Un tamaño < 16px hace que iOS Safari haga zoom al enfocar el campo */
-    .form-control, .form-select {
-        font-size: 16px;
-    }
+.carrusel::-webkit-scrollbar { display: none; }
 
-    /* Botones de acción del historial a ancho completo: más fáciles de pulsar */
-    #btn-editar, #btn-eliminar {
-        width: 100%;
-        margin: 0 0 0.5rem 0 !important;
-    }
+.tc {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    scroll-snap-align: start;
+    min-width: 0;
+}
+
+.tc-cara {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 1.586;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 16px 18px;
+    border-radius: 20px;
+    color: var(--jj-tc-texto);
+    background: var(--jj-tc-1);
+    box-shadow: 0 16px 30px -16px rgba(0, 0, 0, 0.55);
+}
+
+.tc:nth-child(3n + 2) .tc-cara { background: var(--jj-tc-2); }
+.tc:nth-child(3n + 3) .tc-cara { background: var(--jj-tc-3); }
+
+.tc-cara::before {
+    content: "";
+    position: absolute;
+    width: 230px;
+    height: 230px;
+    top: -100px;
+    right: -80px;
+    border-radius: 50%;
+    background: var(--jj-tc-brillo);
+}
+
+.tc-cara > * { position: relative; }
+
+.tc-fila {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.tc-nombre {
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tc-chip { opacity: 0.85; }
+
+.tc-etiqueta {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    opacity: 0.82;
+}
+
+.tc-deuda {
+    font-size: clamp(1.4rem, 6.4vw, 1.75rem);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+}
+
+.tc-uso {
+    height: 6px;
+    margin-bottom: 6px;
+    border-radius: 99px;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--jj-tc-texto) 28%, transparent);
+}
+
+.tc-uso-relleno {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--jj-tc-texto);
+}
+
+.tc-pequeno {
+    font-size: 0.7rem;
+    font-weight: 600;
+    opacity: 0.94;
+}
+
+.tc-estado {
+    display: flex;
+    align-items: center;
+    padding: 10px 12px;
+    border-radius: 14px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--jj-texto);
+    background: color-mix(in srgb, var(--t) 14%, var(--jj-superficie));
+}
+
+.tc-estado i { color: var(--t); }
+
+html[data-tema] .acordeon {
+    --bs-accordion-bg: transparent;
+    --bs-accordion-color: var(--jj-texto);
+    --bs-accordion-border-color: var(--jj-borde);
+    --bs-accordion-btn-color: var(--jj-texto);
+    --bs-accordion-btn-bg: transparent;
+    --bs-accordion-active-bg: transparent;
+    --bs-accordion-active-color: var(--jj-primario-texto);
+    --bs-accordion-btn-focus-box-shadow: none;
+    --bs-accordion-btn-padding-x: 2px;
+    --bs-accordion-btn-padding-y: 14px;
+    --bs-accordion-body-padding-x: 2px;
+    --bs-accordion-body-padding-y: 6px;
+}
+
+.acordeon .accordion-button {
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+
+/* La flecha de Bootstrap es un SVG con un gris fijo: se usa como máscara y
+   la pinta el tema. */
+.acordeon .accordion-button::after {
+    background-image: none !important;
+    background-color: var(--jj-tenue);
+    -webkit-mask: var(--bs-accordion-btn-icon) center / contain no-repeat;
+    mask: var(--bs-accordion-btn-icon) center / contain no-repeat;
+}
+
+.acordeon .accordion-button:not(.collapsed)::after {
+    background-color: var(--jj-primario-texto);
+    -webkit-mask-image: var(--bs-accordion-btn-active-icon);
+    mask-image: var(--bs-accordion-btn-active-icon);
+}
+
+.acordeon .accordion-item:last-child .accordion-button.collapsed {
+    border-bottom: 0;
+}
+
+/* ── 11. Plan ─────────────────────────────────────────────────────────────── */
+
+.semaforo-fila {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--jj-borde);
+}
+
+.semaforo-fila:first-child { padding-top: 0; }
+.semaforo-fila:last-child  { border-bottom: 0; padding-bottom: 0; }
+
+.semaforo-cabecera {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.semaforo-cat { font-weight: 800; }
+
+.progreso {
+    height: 10px;
+    overflow: hidden;
+    border-radius: 99px;
+    background: var(--jj-superficie-2);
+    border: 1px solid var(--jj-borde);
+}
+
+.progreso-relleno {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--t);
+    transition: width 400ms ease;
+}
+
+.semaforo-pie {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 8px;
+    margin-top: 6px;
+    font-size: 0.74rem;
+    color: var(--jj-tenue);
+}
+
+/* Selector de tema: hoja que sube desde abajo (dbc.Offcanvas). */
+html[data-tema] .hoja-temas {
+    --bs-offcanvas-bg: var(--jj-superficie);
+    --bs-offcanvas-color: var(--jj-texto);
+    --bs-offcanvas-border-color: var(--jj-borde);
+    height: auto;
+    max-height: 85vh;
+    max-height: 85dvh;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+}
+
+.hoja-temas .offcanvas-title {
+    font-weight: 800;
+}
+
+.tema-selector {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    max-width: 960px;
+    margin: 0 auto;
+}
+
+@media (min-width: 576px) {
+    .tema-selector { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (min-width: 992px) {
-    .kpi-valor {
-        font-size: 1.5rem;
-    }
+    .tema-selector { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
-/* ── 9. Accesibilidad e impresión ────────────────────────────────────────── */
+.tema-opcion {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 16px;
+    border: 2px solid var(--jj-borde);
+    background: var(--jj-superficie-2);
+    color: var(--jj-texto);
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 160ms ease, box-shadow 160ms ease, transform 120ms ease;
+}
 
-/* Foco siempre visible al navegar con teclado */
+.tema-opcion:active { transform: scale(0.97); }
+
+.tema-opcion.activa {
+    border-color: var(--jj-primario);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--jj-primario) 22%, transparent);
+}
+
+.tema-muestras {
+    display: flex;
+    height: 46px;
+    overflow: hidden;
+    border-radius: 10px;
+    /* Una muestra blanca sobre una tarjeta blanca no se vería sin borde. */
+    border: 1px solid color-mix(in srgb, var(--jj-texto) 14%, transparent);
+}
+
+.tema-muestras span { flex: 1; }
+
+.tema-pie {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.tema-modo {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--jj-tenue);
+}
+
+/* ── 12. Alertas, tablas, modales e insignias ─────────────────────────────── */
+
+html[data-tema] .alert {
+    border: 0;
+    border-left: 4px solid var(--a, var(--jj-primario));
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--a, var(--jj-primario)) 13%, var(--jj-superficie));
+    color: var(--jj-texto);
+    font-size: 0.88rem;
+}
+
+html[data-tema] .alert a,
+html[data-tema] .alert .alert-link { color: var(--a); }
+
+html[data-tema] .alert-success   { --a: var(--jj-ok); }
+html[data-tema] .alert-danger    { --a: var(--jj-bad); }
+html[data-tema] .alert-warning   { --a: var(--jj-warn); }
+html[data-tema] .alert-info,
+html[data-tema] .alert-primary   { --a: var(--jj-primario); }
+html[data-tema] .alert-secondary { --a: var(--jj-tenue); }
+
+/* La X de cerrar: Flatly la dibuja blanca sobre sus alertas de color, y en
+   modo oscuro Bootstrap la invierte a negra. Sobre las alertas del tema
+   (tinte suave) hace falta al revés: negra en los claros, y el invertido de
+   Bootstrap la vuelve blanca en los oscuros. */
+html[data-tema] .alert .btn-close {
+    --bs-btn-close-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23000'%3e%3cpath d='M.293.293a1 1 0 0 1 1.414 0L8 6.586 14.293.293a1 1 0 1 1 1.414 1.414L9.414 8l6.293 6.293a1 1 0 0 1-1.414 1.414L8 9.414l-6.293 6.293a1 1 0 0 1-1.414-1.414L6.586 8 .293 1.707a1 1 0 0 1 0-1.414z'/%3e%3c/svg%3e");
+    --bs-btn-close-opacity: 0.6;
+}
+
+html[data-tema] .table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--jj-texto);
+    --bs-table-border-color: var(--jj-borde);
+    --bs-table-striped-bg: color-mix(in srgb, var(--jj-primario) 5%, transparent);
+    --bs-table-striped-color: var(--jj-texto);
+    --bs-table-hover-bg: color-mix(in srgb, var(--jj-primario) 8%, transparent);
+    --bs-table-hover-color: var(--jj-texto);
+    margin-bottom: 0;
+    font-size: 0.86rem;
+}
+
+html[data-tema] .table > thead th {
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--jj-tenue);
+}
+
+/* El importe va siempre en la última columna y no se parte. */
+html[data-tema] .table td:last-child {
+    white-space: nowrap;
+}
+
+html[data-tema] .table-light {
+    --bs-table-bg: var(--jj-superficie-2);
+    --bs-table-color: var(--jj-texto);
+    --bs-table-border-color: var(--jj-borde);
+}
+
+html[data-tema] .modal-content {
+    border: 0;
+    border-radius: 22px;
+    background: var(--jj-superficie);
+    color: var(--jj-texto);
+}
+
+html[data-tema] .modal-header,
+html[data-tema] .modal-footer {
+    border-color: var(--jj-borde);
+}
+
+html[data-tema] .modal-title { font-weight: 800; }
+
+html[data-tema] .badge.bg-success,   html[data-tema] .text-bg-success   { background-color: var(--jj-ok) !important;    color: var(--jj-sobre-ok) !important; }
+html[data-tema] .badge.bg-warning,   html[data-tema] .text-bg-warning   { background-color: var(--jj-warn) !important;  color: var(--jj-sobre-warn) !important; }
+html[data-tema] .badge.bg-danger,    html[data-tema] .text-bg-danger    { background-color: var(--jj-bad) !important;   color: var(--jj-sobre-bad) !important; }
+html[data-tema] .badge.bg-secondary, html[data-tema] .text-bg-secondary { background-color: var(--jj-tenue) !important; color: var(--jj-superficie) !important; }
+
+.badge {
+    border-radius: 999px;
+    font-weight: 700;
+}
+
+html[data-tema] .text-success { color: var(--jj-ok) !important; }
+html[data-tema] .text-danger  { color: var(--jj-bad) !important; }
+html[data-tema] .text-primary { color: var(--jj-primario-texto) !important; }
+
+/* ── 13. Pantallas grandes ────────────────────────────────────────────────── */
+
+@media (min-width: 768px) {
+    .filtros { flex-direction: row; }
+    .filtros .segmentado { flex: 1; }
+    .bloque { padding: 20px; }
+}
+
+/* De escritorio para arriba la barra de pestañas se va al costado. */
+@media (min-width: 992px) {
+    .app { padding-left: 96px; }
+
+    .contenido {
+        padding: 24px 28px 40px;
+    }
+
+    .barra-superior {
+        padding-inline: 28px;
+    }
+
+    .barra-pestanas {
+        top: 0;
+        right: auto;
+        width: 96px;
+        grid-template-columns: none;
+        grid-auto-rows: min-content;
+        align-content: center;
+        gap: 14px;
+        padding: 16px 8px;
+        border-top: 0;
+        border-right: 1px solid var(--jj-borde);
+    }
+
+    .tab-registrar { order: -1; margin-bottom: 18px; }
+    .tab-registrar .tab-icono { margin-top: 0; }
+
+    .carrusel {
+        grid-auto-flow: row;
+        grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+        margin: 0;
+        padding: 2px 0 4px;
+        overflow: visible;
+    }
+
+    .hero { padding: 26px 28px; }
+    .hero-dato-valor { font-size: 0.95rem; }
+}
+
+/* ── 14. Accesibilidad e impresión ────────────────────────────────────────── */
+
 :focus-visible {
-    outline: 3px solid rgba(46, 204, 113, 0.55);
+    outline: 3px solid color-mix(in srgb, var(--jj-primario) 55%, transparent);
     outline-offset: 2px;
 }
 
@@ -299,46 +1760,19 @@ footer .small, footer p {
 }
 
 @media print {
-    .navbar, #formulario, #config-presupuesto,
-    #btn-refresh, #btn-refresh-global, #btn-editar, #btn-eliminar {
+    .barra-superior, .barra-pestanas, #formulario, #config-presupuesto,
+    .btn, .zona-factura, .acordeon {
         display: none !important;
     }
 
-    .card {
+    .vista { display: block !important; }
+    .app { padding: 0; }
+
+    .bloque, .kpi-card {
         box-shadow: none !important;
         border: 1px solid #ddd !important;
         break-inside: avoid;
     }
 
-    body {
-        background: #fff;
-    }
-}
-
-/* ── 10. Zona de carga de facturas ───────────────────────────────────────── */
-
-.zona-factura {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 4.5rem;
-    padding: 0.75rem 1rem;
-    text-align: center;
-    border: 2px dashed rgba(44, 62, 80, 0.25);
-    border-radius: var(--jj-radio);
-    background-color: rgba(46, 204, 113, 0.04);
-    cursor: pointer;
-    transition: border-color var(--jj-transicion),
-                background-color var(--jj-transicion);
-}
-
-.zona-factura:hover {
-    border-color: var(--jj-verde);
-    background-color: rgba(46, 204, 113, 0.1);
-}
-
-@media (max-width: 575.98px) {
-    .zona-factura {
-        min-height: 5.5rem;   /* objetivo táctil cómodo para el dedo */
-    }
+    body { background: #fff; }
 }

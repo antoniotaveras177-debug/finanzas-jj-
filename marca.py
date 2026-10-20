@@ -33,6 +33,11 @@ TITULARES = _texto("TITULARES_APP", "Jose & Jeanny")
 
 LOGO_URL = _texto("LOGO_URL")
 
+# Con qué tema se abre la app la primera vez. Vacío deja el de temas.py.
+# Después, cada persona elige el suyo y se le recuerda en su aparato: esto
+# solo decide el color con el que el cliente ve su app al estrenarla.
+TEMA_INICIAL = _texto("TEMA_INICIAL")
+
 # Lo que va en el pie de página: el nombre, y los titulares si se han puesto.
 ETIQUETA_PIE = f"{NOMBRE_APP} — {TITULARES}" if TITULARES else NOMBRE_APP
 

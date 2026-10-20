@@ -184,7 +184,7 @@ def _fecha_larga(iso: str) -> str:
 
 
 def _dinero(v) -> str:
-    return f"RD$ {v:,.2f}"
+    return marca.moneda(v)
 
 
 def cuerpo_texto(resumen: dict, responsable: str) -> str:

@@ -78,6 +78,8 @@ Mándales esto tal cual por WhatsApp. Son siete preguntas.
 >    tiene ahora. De las tarjetas, además, el límite y el disponible que dice
 >    el banco.
 > 5. ¿Cómo quieren que se llame su app? Por ejemplo «Finanzas Pérez».
+>    ¿Y de qué color la prefieren: rosa, verde, cielo, carmesí, oliva,
+>    frambuesa o eléctrico? Luego cada uno puede cambiarlo en su móvil.
 > 6. ¿Quieren avisos al instante en un grupo de Telegram? Si sí, que creen el
 >    grupo con los dos y te digan cuándo, para añadir el bot.
 > 7. ¿Les sirven estas categorías de gasto, o quieren cambiar alguna?
@@ -108,6 +110,7 @@ Abre ese fichero y pon lo que te dijeron:
   "usuarios": ["Ana", "Luis"],
   "correos": { "Ana": "ana@ejemplo.com", "Luis": "luis@ejemplo.com" },
   "moneda": "RD$",
+  "tema": "rosa",
   "dia_inicio_ciclo": 14,
   "url_app": "https://perez.tudominio.com",
   "puerto": 8051,
@@ -133,6 +136,7 @@ Lo que conviene saber de algunos campos:
 | `hoja` | `null` crea la hoja. Con un ID, usa una que ya exista (ver abajo). |
 | `categorias` | `null` deja las de siempre. Si no, los tres tipos completos. |
 | `dia_inicio_ciclo` | Entre 1 y 28, para que el día exista también en febrero. |
+| `tema` | Con qué color abre la app. Vacío deja el de serie. |
 | `tipo` de cuenta | Solo `Cuenta de Ahorro`, `Tarjeta de Crédito`, `Préstamo` o `Fondo Inversión`. |
 
 ### Ensáyalo en seco

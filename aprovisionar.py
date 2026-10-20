@@ -33,6 +33,7 @@ import sys
 from datetime import datetime
 
 import seguridad
+import temas
 
 # Tipos que el desplegable de cuentas de la app admite. Sembrar una cuenta con
 # un tipo distinto la deja fuera del formulario de edición.
@@ -54,6 +55,7 @@ FICHA_EJEMPLO = {
     "usuarios": ["Ana", "Luis"],
     "correos": {"Ana": "ana@ejemplo.com", "Luis": "luis@ejemplo.com"},
     "moneda": "RD$",
+    "tema": "rosa",
     "dia_inicio_ciclo": 14,
     "url_app": "https://perez.tudominio.com",
     "puerto": 8051,
@@ -118,6 +120,11 @@ def validar_ficha(f: dict) -> dict:
             fallos.append(f"la cuenta '{nombre}' tiene el tipo '{tipo}', que la app "
                           f"no ofrece. Usa uno de: {', '.join(TIPOS_CUENTA)}")
 
+    tema = str(f.get("tema", "")).strip()
+    if tema and tema not in temas.TEMAS:
+        fallos.append(f"el tema '{tema}' no existe. Usa uno de: "
+                      f"{', '.join(temas.TEMAS)}")
+
     categorias = f.get("categorias")
     if categorias is not None:
         if not isinstance(categorias, dict):
@@ -143,6 +150,7 @@ def validar_ficha(f: dict) -> dict:
         "usuarios": usuarios,
         "correos": correos,
         "moneda": str(f.get("moneda") or "RD$").strip(),
+        "tema": tema,
         "dia_inicio_ciclo": dia,
         "url_app": str(f.get("url_app") or "").rstrip("/"),
         "puerto": int(f.get("puerto") or 8050),
@@ -165,6 +173,18 @@ def _cliente_google():
     """
     import gspread
     from google.oauth2.service_account import Credentials
+
+    # Las claves compartidas viven en clientes/plataforma.env (así lo dice
+    # docs/ENTREGAR-A-UN-CLIENTE.md), y nadie las carga por nosotros: este
+    # script no importa `database`, que es quien llama a load_dotenv en la app.
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        pass
+    else:
+        for fichero in (os.path.join(RAIZ_CLIENTES, "plataforma.env"), ".env"):
+            if os.path.exists(fichero):
+                load_dotenv(fichero, override=False)
 
     alcances = [
         "https://www.googleapis.com/auth/spreadsheets",
@@ -338,6 +358,8 @@ def construir_env(ficha: dict, cred: dict, hoja: dict) -> str:
         f"TITULARES_APP={_valor_env(ficha['titulares'])}",
         f"MONEDA={_valor_env(ficha['moneda'])}",
     ])
+    if ficha["tema"]:
+        bloques[-1].append(f"TEMA_INICIAL={ficha['tema']}")
     if ficha["categorias"]:
         bloques[-1].append(
             "CATEGORIAS_JSON=" + _valor_env(json.dumps(ficha["categorias"], ensure_ascii=False))
@@ -605,7 +627,7 @@ def resumen_final(ficha: dict, res: dict, simular: bool) -> None:
         n += 1
     if not os.path.exists(os.path.join(RAIZ_CLIENTES, "plataforma.env")):
         print(f"   {n}. Crear {RAIZ_CLIENTES}/plataforma.env con las claves compartidas")
-        print(f"      (Google, Anthropic/Gemini, Brevo). Una sola vez, no por cliente.")
+        print("      (Google, Anthropic/Gemini, Brevo). Una sola vez, no por cliente.")
         n += 1
     print(f"   {n}. Levantar la instancia:")
     print(f"        docker compose -f {destino}/docker-compose.yml up -d")
