@@ -129,6 +129,12 @@ _ARRANQUE = datetime.now()
 # el log y la app arranca igual.
 db.initialize_sheets()
 
+# `seguridad` no importa `database` (su generador de credenciales corre sin
+# instalar nada), así que la lectura de las contraseñas guardadas se le pasa
+# desde aquí. En lambda y no `db.get_claves` a secas: las pruebas sustituyen
+# `app.db`, y así se resuelve en cada llamada.
+seguridad.registrar_almacen_de_claves(lambda: db.get_claves())
+
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                    ENDPOINTS HTTP (cron externo y correo)                 ║
@@ -1062,6 +1068,39 @@ def crear_gestor_categorias() -> html.Section:
     ], icono="fa-tags")
 
 
+def crear_hoja_clave() -> dbc.Offcanvas:
+    """Cambiar la propia contraseña, sin pasar por quien montó la instancia."""
+    def secreto(id_, etiqueta, pista=""):
+        return campo(etiqueta, dbc.Input(id=id_, type="password",
+                                         autoComplete="new-password",
+                                         placeholder=pista), id_)
+
+    return dbc.Offcanvas([
+        dbc.Alert(id="alerta-clave", is_open=False, dismissable=True,
+                  className="mb-3"),
+        html.P("Cambia solo la tuya. La de tu pareja es suya y no se ve "
+               "desde aquí.", className="tenue mb-3"),
+        secreto("inp-clave-actual", "Tu contraseña de ahora"),
+        secreto("inp-clave-nueva", "La nueva",
+                f"{seguridad.MINIMO_CLAVE} caracteres o más"),
+        secreto("inp-clave-repetida", "Repite la nueva"),
+        dbc.Button([html.I(className="fas fa-key me-2"), "Guardar"],
+                   id="btn-clave-guardar", color="primary", n_clicks=0,
+                   className="w-100 mt-2"),
+    ], id="hoja-clave", title="Tu contraseña", placement="bottom",
+        is_open=False, className="hoja-clave")
+
+
+def crear_cambio_de_clave() -> html.Section:
+    return tarjeta("Tu contraseña", [
+        html.P("Cámbiala cuando quieras. La de la entrega la conoce quien te "
+               "dio de alta; esta solo tú.", className="tenue mb-3"),
+        dbc.Button([html.I(className="fas fa-key me-2"), "Cambiar contraseña"],
+                   id="btn-abrir-clave", color="primary", outline=True,
+                   n_clicks=0, className="w-100"),
+    ], icono="fa-key")
+
+
 def crear_vista_plan() -> html.Div:
     return html.Div([
         tarjeta([html.Span("Presupuesto vs. realidad "),
@@ -1069,6 +1108,7 @@ def crear_vista_plan() -> html.Div:
                 html.Div(id="tabla-presupuesto-semaforo"), icono="fa-traffic-light"),
         crear_formulario_presupuesto(),
         crear_gestor_categorias(),
+        crear_cambio_de_clave(),
         crear_apariencia(),
     ], id="vista-plan", className="vista vista-estrecha")
 
@@ -1155,6 +1195,7 @@ def servir_layout() -> html.Div:
         crear_barra_pestanas(),
         crear_hoja_temas(),
         crear_hoja_categorias(),
+        crear_hoja_clave(),
 
         # Modal de confirmación de eliminación
         dbc.Modal([
@@ -2876,6 +2917,73 @@ def refrescar_categorias(_version):
     cats = categorias()
     return (_lista_categorias(cats),
             [{"label": c, "value": c} for c in cats["Egreso"]])
+
+
+# ── 17c. Cambiar la propia contraseña ─────────────────────────────────────────
+
+app.clientside_callback(
+    """function (a) { return true; }""",
+    Output("hoja-clave", "is_open"),
+    Input("btn-abrir-clave", "n_clicks"),
+    prevent_initial_call=True,
+)
+
+
+@app.callback(
+    Output("alerta-clave", "children"),
+    Output("alerta-clave", "color"),
+    Output("alerta-clave", "is_open"),
+    Output("inp-clave-actual", "value"),
+    Output("inp-clave-nueva", "value"),
+    Output("inp-clave-repetida", "value"),
+    Input("btn-clave-guardar", "n_clicks"),
+    State("inp-clave-actual", "value"),
+    State("inp-clave-nueva", "value"),
+    State("inp-clave-repetida", "value"),
+    prevent_initial_call=True,
+)
+def cambiar_clave(_n, actual, nueva, repetida):
+    """Cambia la contraseña de quien tiene la sesión abierta.
+
+    Los tres campos se vacían pase lo que pase: una contraseña no se queda
+    esperando en un formulario, y el aviso ya dice qué corregir.
+    """
+    def responder(texto, color="warning"):
+        return texto, color, True, "", "", ""
+
+    usuario = usuario_actual()
+    if not usuario:
+        return responder("Tu sesión ha caducado. Vuelve a entrar.")
+
+    impedimento = seguridad.se_puede_cambiar_clave()
+    if impedimento:
+        return responder(impedimento)
+
+    # Mismo bloqueo que el login: con una sesión robada, probar contraseñas
+    # desde aquí sería tan útil como probarlas en la puerta.
+    cerrojo = f"clave:{usuario}"
+    espera = seguridad.segundos_de_bloqueo(cerrojo)
+    if espera:
+        return responder(f"Demasiados intentos. Prueba en {espera} segundos.")
+
+    if not seguridad.clave_correcta(actual or "",
+                                    seguridad.clave_vigente(usuario)):
+        seguridad.anotar_fallo(cerrojo)
+        return responder("Tu contraseña de ahora no es correcta.")
+
+    problema = seguridad.problemas_de_clave_nueva(actual or "", nueva or "",
+                                                  repetida or "")
+    if problema:
+        return responder(problema)
+
+    hash_nuevo = seguridad.hash_clave(nueva)
+    firma = seguridad.firmar_clave(usuario, hash_nuevo)
+    if not db.guardar_clave(usuario, hash_nuevo, firma):
+        return responder("No se pudo guardar. Inténtalo de nuevo.", "danger")
+
+    seguridad.limpiar_fallos(cerrojo)
+    return responder("Contraseña cambiada. Úsala la próxima vez que entres.",
+                     "success")
 
 
 # ── 18. Tema, recordado en el navegador ──────────────────────────────────────

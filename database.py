@@ -43,6 +43,7 @@ SHEET_NAMES = {
     "presupuesto":    "Presupuesto_Mensual",
     "validaciones":   "Validaciones_Diarias",
     "categorias":     "Categorias",
+    "acceso":         "Acceso",
 }
 
 # ID del documento de Google Sheets (se configura en .env o variable de entorno)
@@ -140,6 +141,15 @@ COLS_VALIDACIONES = [
 # tenga que redesplegar. La primera vez se siembran con las de marca.py.
 COLS_CATEGORIAS = [
     "Tipo", "Categoria"
+]
+
+# Las contraseñas que la pareja se ha cambiado desde la app. Solo el hash,
+# nunca la contraseña, y firmado con SECRETO_SESION para que una fila
+# editada a mano en la hoja no sirva para entrar (ver seguridad.py).
+# Esta hoja NO se siembra: vacía significa «nadie la ha cambiado todavía»,
+# y entonces vale la del entorno.
+COLS_ACCESO = [
+    "Usuario", "Hash", "Firma", "Cambiada"
 ]
 
 
@@ -316,6 +326,7 @@ class GoogleSheetsDB:
             "presupuesto":   COLS_PRESUPUESTO,
             "validaciones":  COLS_VALIDACIONES,
             "categorias":    COLS_CATEGORIAS,
+            "acceso":        COLS_ACCESO,
         }
         try:
             ws = self._spreadsheet.add_worksheet(
@@ -1205,6 +1216,72 @@ class GoogleSheetsDB:
         except Exception as e:
             logger.error(f"Error al quitar la categoría {nombre}: {e}")
             return False, "No se pudo quitar la categoría."
+
+
+    # ══════════════════════════════════════════════════════════════════════════
+    #  ACCESO — la contraseña que la pareja se cambia desde la app
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def get_claves(self) -> dict:
+        """{nombre: {'hash': ..., 'firma': ...}} de quien se la haya cambiado.
+
+        Quien no aparezca entra con la contraseña del entorno. Devolver un dict
+        vacío ante cualquier problema es lo correcto aquí: se cae en la del
+        entorno, que siempre existe, en lugar de dejar a nadie fuera.
+        """
+        df = self._leer_cacheado("acceso", self._cargar_acceso)
+        if df is None:
+            return {}
+
+        claves = {}
+        for _, fila in df.iterrows():
+            nombre = str(fila.get("Usuario", "")).strip()
+            guardado = str(fila.get("Hash", "")).strip()
+            if nombre and guardado:
+                claves[nombre] = {"hash": guardado,
+                                  "firma": str(fila.get("Firma", "")).strip()}
+        return claves
+
+    def _cargar_acceso(self) -> Optional[pd.DataFrame]:
+        ws = self._get_worksheet("acceso")
+        if ws is None:
+            return None
+        try:
+            data = ws.get_all_records(expected_headers=COLS_ACCESO)
+            df = pd.DataFrame(data) if data else _empty_df(COLS_ACCESO)
+            for col in COLS_ACCESO:
+                if col not in df.columns:
+                    df[col] = ""
+            # A propósito no se registra cuántas son: el número de contraseñas
+            # cambiadas no tiene por qué quedar en el log.
+            return df
+        except Exception as e:
+            logger.error(f"Error al leer la hoja de acceso: {e}")
+            return None
+
+    def guardar_clave(self, nombre: str, hash_clave: str, firma: str) -> bool:
+        """Guarda (o reemplaza) el hash firmado de esa persona."""
+        ws = self._get_worksheet("acceso")
+        if ws is None:
+            return False
+        try:
+            fila = [nombre, hash_clave, firma,
+                    datetime.now().strftime("%Y-%m-%d %H:%M:%S")]
+            filas = ws.get_all_values()
+            for i, actual in enumerate(filas[1:], start=2):
+                if actual and str(actual[0]).strip() == nombre:
+                    ws.update(range_name=f"A{i}:D{i}", values=[fila])
+                    break
+            else:
+                ws.append_row(fila, value_input_option="USER_ENTERED")
+            self.invalidar_cache()
+            # Sin el hash ni la firma en el log: no aportan y es material
+            # sensible que acabaría en los registros del alojamiento.
+            logger.info(f"Contraseña de {nombre} actualizada.")
+            return True
+        except Exception as e:
+            logger.error(f"Error al guardar la contraseña de {nombre}: {e}")
+            return False
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗

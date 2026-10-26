@@ -53,6 +53,13 @@ pareja, que las añade y las quita desde la app misma (Plan → Categorías), si
 que nadie tenga que redesplegar. `CATEGORIAS_JSON` solo decide con cuáles
 arranca una instancia nueva.
 
+La **contraseña** igual: cada persona cambia la suya en Plan → Tu contraseña,
+y el hash queda en la hoja `Acceso`. Como las dos son editoras de ese
+documento, lo guardado va firmado con `SECRETO_SESION`, que vive en el
+servidor y ellas no ven: una fila editada a mano no cuadra con su firma y se
+ignora, así que ninguna puede ponerle a la otra una contraseña que conozca.
+Los `CLAVE_<NOMBRE>` del entorno siguen siendo el respaldo.
+
 Para dar de alta uno nuevo, con su hoja de datos, sus contraseñas y su segundo
 factor:
 
@@ -90,6 +97,7 @@ python seguridad.py                                # el asistente que pregunta
    | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
    | `Validaciones_Diarias` | Fecha, Responsable, Estado, Comentario, Timestamp |
    | `Categorias` | Tipo, Categoria |
+   | `Acceso` | Usuario, Hash, Firma, Cambiada |
 
    `Validaciones_Diarias` y `Categorias` se crean solas: la primera cuando se
    usa, y la segunda al arrancar, sembrada con las categorías de la instancia.

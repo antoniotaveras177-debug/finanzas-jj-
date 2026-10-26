@@ -192,6 +192,9 @@ El `ENTREGA.md` ya trae el texto. Lo esencial:
   clave que está en el fichero.
 - Comprueba delante de ellos que entran al primer intento. El `ENTREGA.md`
   trae el código que era válido al generarse para que puedas cotejar.
+- **Diles que la cambien al entrar.** En Plan → Tu contraseña. La de la
+  entrega la conoces tú; la que elijan ellos, no. Eso es lo que convierte
+  la contraseña de instalación en una contraseña de verdad.
 - **Borra `ENTREGA.md`.** Es el único sitio donde las contraseñas existen en
   claro; el `.env` solo tiene el hash, así que después ni tú puedes
   recuperarlas.
@@ -255,10 +258,12 @@ que sus datos están en su Drive.
 
 Dilo antes de que lo descubran:
 
-- **No pueden cambiar su propia contraseña.** Hay que regenerarla y
-  redesplegar. Es la limitación más molesta de todas.
 - **No pueden añadir usuarios** ellos mismos: las claves son variables de
-  entorno. Las categorías sí: están en su hoja y se editan desde la app.
+  entorno. La suya propia sí la pueden cambiar (Plan → Tu contraseña), y
+  las categorías también.
+- **Si olvidan la contraseña, no hay «recuperarla».** No hay correo de
+  recuperación: tienes que regenerársela tú y redesplegar. Díselo, y diles
+  que la guarden en un gestor.
 - **Las facturas se envían a un proveedor de IA** para leerlas. Esto se dice
   siempre, en la conversación y por escrito.
 - **Un proceso sirve a un cliente.** Es la razón de que cada uno tenga su
