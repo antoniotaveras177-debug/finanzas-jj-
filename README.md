@@ -20,6 +20,8 @@ finanzas_pareja/
 ├── bot_telegram.py           # Registrar gastos y consultar tarjetas desde Telegram
 ├── temas.py                  # Registro de los temas de color (selector, gráficos)
 ├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
+├── marca.py                  # Lo que cambia de un cliente a otro
+├── aprovisionar.py           # Alta automática de un cliente nuevo
 │
 ├── tests/                    # Pruebas automáticas (pytest)
 ├── .github/workflows/        # CI: se ejecutan en cada push y pull request
@@ -40,6 +42,41 @@ finanzas_pareja/
 
 ---
 
+## 👥 Entregar la app a otra pareja
+
+La app se personaliza por variables de entorno: el nombre, la moneda, el tema
+y quién registra gastos salen de `marca.py`, no del código. Un despliegue es
+un cliente.
+
+Las **categorías** van un paso más allá: viven en la hoja de datos de cada
+pareja, que las añade y las quita desde la app misma (Plan → Categorías), sin
+que nadie tenga que redesplegar. `CATEGORIAS_JSON` solo decide con cuáles
+arranca una instancia nueva.
+
+Para dar de alta uno nuevo, con su hoja de datos, sus contraseñas y su segundo
+factor:
+
+```bash
+python aprovisionar.py --ficha-ejemplo > clientes/perez.json
+# rellenar la ficha
+python aprovisionar.py --ficha clientes/perez.json --simular   # ensayo en seco
+python aprovisionar.py --ficha clientes/perez.json             # de verdad
+```
+
+El recorrido completo —qué pedirle a la pareja, qué preparar una sola vez y
+qué hacer en la entrega— está en
+**[docs/ENTREGAR-A-UN-CLIENTE.md](docs/ENTREGAR-A-UN-CLIENTE.md)**.
+
+Para generar solo credenciales, sin dar de alta nada:
+
+```bash
+python seguridad.py --usuarios "Ana,Luis"          # listo para pegar en el entorno
+python seguridad.py --usuarios "Ana,Luis" --json   # para consumirlo desde otro script
+python seguridad.py                                # el asistente que pregunta
+```
+
+---
+
 ## 🚀 Configuración Inicial (Paso a Paso)
 
 ### 1. Configurar Google Sheets y Google Cloud
@@ -52,10 +89,14 @@ finanzas_pareja/
    | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito, Disponible_Credito, Disponible_Actualizado |
    | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
    | `Validaciones_Diarias` | Fecha, Responsable, Estado, Comentario, Timestamp |
+   | `Categorias` | Tipo, Categoria |
 
-   La hoja `Validaciones_Diarias` se crea sola la primera vez que se usa, y las
-   columnas de tarjeta (`Limite_Credito` y compañía) se añaden solas al arrancar
-   si todavía no están. Ver **Deuda de las tarjetas** más abajo.
+   `Validaciones_Diarias` y `Categorias` se crean solas: la primera cuando se
+   usa, y la segunda al arrancar, sembrada con las categorías de la instancia.
+   Desde entonces manda la hoja, que es lo que permite editarlas en la app.
+   Las columnas de tarjeta (`Limite_Credito` y compañía) también se añaden
+   solas al arrancar si todavía no están. Ver **Deuda de las tarjetas** más
+   abajo.
 
 2. **Crear un proyecto en Google Cloud Console** → https://console.cloud.google.com
 
@@ -91,8 +132,6 @@ python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 | `SECRETO_SESION` | Firma la cookie de sesión. Sin él, cada reinicio obliga a volver a entrar |
 | `TOTP_JOSE` / `TOTP_JEANNY` | Segundo factor (código del móvil). Opcional pero muy recomendable |
 | `USUARIOS_APP` | Quién puede entrar (por defecto `Jose,Jeanny`) |
-| `NOMBRE_APP` | Nombre de la app en el título, el acceso, los correos y los avisos (por defecto `Finanzas JJ`) |
-| `CATEGORIAS_EGRESO` | Categorías de gasto separadas por comas; reemplazan la lista entera (ver [Otra pareja](#otra-pareja-mismo-código)) |
 | `GOOGLE_CREDENTIALS_PATH` | Ruta del JSON local (por defecto `credentials/service_account.json`) |
 | `GOOGLE_CREDENTIALS_JSON` | Contenido completo del JSON, para producción (Render). Tiene prioridad sobre el archivo |
 | `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
@@ -115,35 +154,6 @@ python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 | `TELEGRAM_WEBHOOK_SECRET` | Protege `/telegram/webhook`. Sin él, registrar gastos por Telegram queda deshabilitado |
 | `TELEGRAM_USUARIOS` | `123456:Jose,789012:Jeanny`: a nombre de quién se registra cada mensaje |
 | `TELEGRAM_CUENTA_DEFECTO` | *(opcional)* Cuenta que se usa si el mensaje no nombra ninguna |
-
-### Otra pareja, mismo código
-
-La app no está atada a Jose y Jeanny: cada pareja tiene **su propio
-despliegue** (otro servicio en Render) con **su propia hoja de Google** y sus
-propias variables de entorno. El código es el mismo, así que las mejoras les
-llegan a todos.
-
-Ejemplo: *Granito de Mostaza*, de Cristian y Daris, que cobran el 7 y el 22:
-
-```
-NOMBRE_APP=Granito de Mostaza
-USUARIOS_APP=Cristian,Daris
-CATEGORIAS_EGRESO=Hogar,Diezmo & ofrendas,Supermercado,Transporte,Salud,Entretenimiento,Deudas,Ahorros,Extras,Higiene Personal
-DIA_INICIO_CICLO=7
-SPREADSHEET_ID=<su hoja, no la de Jose y Jeanny>
-# python seguridad.py → CLAVE_CRISTIAN, CLAVE_DARIS, SECRETO_SESION
-# CORREOS_RESPONSABLES=Cristian:<correo>,Daris:<correo>
-```
-
-- `USUARIOS_APP` decide también los responsables de cada movimiento y de la
-  validación diaria; los nombres de `CORREOS_RESPONSABLES` y
-  `TELEGRAM_USUARIOS` tienen que coincidir con ellos.
-- Con `DIA_INICIO_CICLO=7` el «mes» va del 7 al 6 del siguiente: el cobro
-  del 7 lo abre y el del 22 cae dentro.
-- Las cuentas y tarjetas no van en el entorno: se dan de alta en la hoja
-  `Cuentas_y_Tarjetas` (o desde la pestaña Cuentas), igual que el
-  presupuesto de cada categoría en `Presupuesto_Mensual`.
-- Telegram es opcional: sin `TELEGRAM_*` la app funciona igual.
 
 ### Mantener el servicio despierto
 

@@ -2,6 +2,10 @@
 # NUNCA subir credenciales ni secretos al repositorio
 # ═══════════════════════════════════════════════
 credentials/
+
+# Altas de clientes: .env, hojas de entrega con contraseñas en claro y los
+# QR del segundo factor. Nada de esto puede salir del ordenador que da de alta.
+clientes/
 *.json
 !package.json
 !package-lock.json

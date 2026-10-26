@@ -31,6 +31,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 from database import deuda_de, _parse_monto, _resolver_cuenta_destino
+import marca
 
 logger = logging.getLogger(__name__)
 
@@ -207,7 +208,7 @@ def estados_tarjetas(balances: dict, df_tx=None, hoy: date = None) -> list:
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
 def _rd(v) -> str:
-    return f"RD$ {float(v or 0):,.2f}"
+    return marca.moneda(v)
 
 
 def _esc(texto) -> str:
