@@ -52,6 +52,8 @@ import unicodedata
 from datetime import timedelta
 from urllib.parse import quote
 
+from ajustes import NOMBRE_APP
+
 try:
     from flask import (jsonify, make_response, redirect, render_template_string,
                        request, session)
@@ -119,7 +121,7 @@ DIGITOS_TOTP = 6
 VENTANA_TOTP = 1              # ±30 s de margen por relojes desajustados
 MINUTOS_SEGUNDO_PASO = 5      # cuánto dura el paso intermedio del login
 
-EMISOR_TOTP = "Finanzas JJ"
+EMISOR_TOTP = NOMBRE_APP
 
 # Rutas que no exigen sesión. Cada una se defiende por su cuenta (ver regla 2).
 RUTAS_LIBRES = frozenset({
@@ -505,7 +507,7 @@ _PLANTILLA_ACCESO = """<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Acceso — Finanzas JJ</title>
+<title>Acceso — {{ nombre_app }}</title>
 <style nonce="{{ nonce }}">
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;display:flex;align-items:center;
@@ -539,7 +541,7 @@ _PLANTILLA_ACCESO = """<!doctype html>
   <main class="tarjeta">
     <div class="marca">
       <div class="icono">🔐</div>
-      <h1>Finanzas JJ</h1>
+      <h1>{{ nombre_app }}</h1>
       <p>{{ "Confirma que eres tú" if segundo_paso else "Acceso privado" }}</p>
     </div>
 
@@ -573,7 +575,7 @@ _PLANTILLA_ACCESO = """<!doctype html>
       </form>
     {% endif %}
 
-    <p class="pista">Solo Jose y Jeanny tienen acceso a esta página.</p>
+    <p class="pista">Solo {{ quienes }} tienen acceso a esta página.</p>
   </main>
 </body></html>"""
 
@@ -586,6 +588,8 @@ def _pagina_acceso(error: str = "", segundo_paso: bool = False,
     html = render_template_string(
         _PLANTILLA_ACCESO,
         nonce=nonce,
+        nombre_app=NOMBRE_APP,
+        quienes=" y ".join(USUARIOS),
         error=error,
         segundo_paso=segundo_paso,
         usuario=usuario,
@@ -856,7 +860,7 @@ def _comprobar_codigo(nombre: str, siguiente: str, ip: str):
 def _dejar_entrar(nombre: str, siguiente: str, ip: str):
     abrir_sesion(nombre)
     logger.info(f"{nombre} entró desde {ip}.")
-    _avisar(f"🔓 <b>{nombre}</b> entró en Finanzas JJ\n📍 {ip}")
+    _avisar(f"🔓 <b>{nombre}</b> entró en {NOMBRE_APP}\n📍 {ip}")
     return redirect(siguiente)
 
 
@@ -913,7 +917,7 @@ def _asistente() -> None:
     import getpass
 
     print("\n" + "═" * 68)
-    print("  Finanzas JJ — credenciales de acceso")
+    print(f"  {NOMBRE_APP} — credenciales de acceso")
     print("═" * 68)
     print("\nEsto NO se guarda en ningún fichero: copia la salida y pégala en")
     print("las variables de entorno de tu alojamiento (o en tu .env local).\n")

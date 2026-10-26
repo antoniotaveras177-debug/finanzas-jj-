@@ -27,6 +27,7 @@ import avisos
 import seguridad
 import tarjetas
 import bot_telegram
+from ajustes import NOMBRE_APP
 from temas import TEMAS, TEMA_POR_DEFECTO, tema_de
 import temas
 
@@ -34,14 +35,18 @@ import temas
 logger = logging.getLogger(__name__)
 
 # ─── Constantes de UI ────────────────────────────────────────────────────────
-RESPONSABLES   = ["Jose", "Jeanny"]
+# Los mismos que pueden entrar (USUARIOS_APP), en el mismo orden.
+RESPONSABLES   = list(seguridad.USUARIOS)
 TIPOS          = ["Ingreso", "Egreso", "Transferencia"]
 TIPOS_CUENTA   = ["Cuenta de Ahorro", "Tarjeta de Crédito", "Préstamo", "Fondo Inversión"]
 
 CATEGORIAS = {
     "Ingreso":        ["Salario", "Freelance", "Inversiones", "Otros Ingresos"],
-    "Egreso":         ["Hogar", "Alimentación", "Transporte", "Salud","Diezmo",
-                       "Entretenimiento", "Deudas", "Ahorros", "Extras","Higiene Personal"],
+    # CATEGORIAS_EGRESO="Hogar,Supermercado,..." cambia la lista entera.
+    "Egreso":         [c.strip() for c in os.environ.get("CATEGORIAS_EGRESO", "").split(",")
+                       if c.strip()]
+                      or ["Hogar", "Alimentación", "Transporte", "Salud","Diezmo",
+                          "Entretenimiento", "Deudas", "Ahorros", "Extras","Higiene Personal"],
     "Transferencia":  ["Pago TC", "Transferencia entre Cuentas", "Ahorro", "Inversión"],
 }
 
@@ -73,13 +78,13 @@ app = dash.Dash(
         "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap",
     ],
     suppress_callback_exceptions=True,
-    title="Finanzas JJ",
+    title=NOMBRE_APP,
     meta_tags=[
         # viewport-fit=cover: en un iPhone la barra de pestañas respeta la
         # franja del gesto de inicio (ver env(safe-area-inset-bottom)).
         {"name": "viewport",
          "content": "width=device-width, initial-scale=1.0, viewport-fit=cover"},
-        {"name": "description", "content": "Gestión de finanzas en pareja - Jose & Jeanny"},
+        {"name": "description", "content": "Gestión de finanzas en pareja - " + " & ".join(RESPONSABLES)},
         {"name": "theme-color", "content": TEMAS[TEMA_POR_DEFECTO]["barra"]},
         {"name": "apple-mobile-web-app-capable", "content": "yes"},
         {"name": "mobile-web-app-capable", "content": "yes"},
@@ -264,7 +269,7 @@ def _pagina_validacion(titulo: str, mensaje: str, color: str) -> str:
     destino = notificaciones.APP_URL or "/"
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{titulo} — Finanzas JJ</title></head>
+<title>{titulo} — {NOMBRE_APP}</title></head>
 <body style="margin:0;font-family:'Nunito','Segoe UI',system-ui,sans-serif;
              background:#f4f6f8;display:flex;align-items:center;
              justify-content:center;min-height:100vh;padding:16px;">
@@ -275,7 +280,7 @@ def _pagina_validacion(titulo: str, mensaje: str, color: str) -> str:
     <p style="color:#2c3e50;font-size:16px;line-height:1.5;">{mensaje}</p>
     <a href="{destino}" style="display:inline-block;margin-top:16px;padding:12px 24px;
        background:#2c3e50;color:#fff;text-decoration:none;border-radius:8px;
-       font-weight:700;">Ir a Finanzas JJ</a>
+       font-weight:700;">Ir a {NOMBRE_APP}</a>
   </div></body></html>"""
 
 
@@ -503,7 +508,7 @@ def crear_barra_superior(usuario: str = "") -> html.Header:
         html.Div([
             html.Div(inicial, className="avatar", **{"aria-hidden": "true"}),
             html.Div([
-                html.Small("Finanzas JJ", className="marca"),
+                html.Small(NOMBRE_APP, className="marca"),
                 html.Strong(f"Hola, {usuario}" if usuario else "Hola"),
             ], className="saludo"),
         ], className="barra-izq"),
@@ -597,7 +602,7 @@ def crear_vista_inicio(usuario: str = "") -> html.Div:
             html.Div(id="rango-activo", className="rango-activo"),
             html.Small(
                 f"Un «mes» va del día {DIA_INICIO_CICLO} al {DIA_INICIO_CICLO - 1} "
-                "del siguiente, porque los sueldos entran a mitad de mes. Los "
+                "del siguiente, para que arranque con la fecha de cobro. Los "
                 "saldos siempre muestran el estado actual.",
                 className="tenue d-block"),
         ], className="periodo", id="dashboard"),
@@ -1068,7 +1073,7 @@ def servir_layout() -> html.Div:
             crear_vista_registrar(usuario),
             crear_vista_cuentas(),
             crear_vista_plan(),
-            html.Footer(f"Finanzas JJ · Jose & Jeanny · {datetime.now().year}",
+            html.Footer(f"{NOMBRE_APP} · {' & '.join(RESPONSABLES)} · {datetime.now().year}",
                         className="pie"),
         ], className="contenido"),
 

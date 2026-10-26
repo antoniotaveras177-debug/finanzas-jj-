@@ -91,6 +91,8 @@ python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 | `SECRETO_SESION` | Firma la cookie de sesión. Sin él, cada reinicio obliga a volver a entrar |
 | `TOTP_JOSE` / `TOTP_JEANNY` | Segundo factor (código del móvil). Opcional pero muy recomendable |
 | `USUARIOS_APP` | Quién puede entrar (por defecto `Jose,Jeanny`) |
+| `NOMBRE_APP` | Nombre de la app en el título, el acceso, los correos y los avisos (por defecto `Finanzas JJ`) |
+| `CATEGORIAS_EGRESO` | Categorías de gasto separadas por comas; reemplazan la lista entera (ver [Otra pareja](#otra-pareja-mismo-código)) |
 | `GOOGLE_CREDENTIALS_PATH` | Ruta del JSON local (por defecto `credentials/service_account.json`) |
 | `GOOGLE_CREDENTIALS_JSON` | Contenido completo del JSON, para producción (Render). Tiene prioridad sobre el archivo |
 | `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
@@ -113,6 +115,35 @@ python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 | `TELEGRAM_WEBHOOK_SECRET` | Protege `/telegram/webhook`. Sin él, registrar gastos por Telegram queda deshabilitado |
 | `TELEGRAM_USUARIOS` | `123456:Jose,789012:Jeanny`: a nombre de quién se registra cada mensaje |
 | `TELEGRAM_CUENTA_DEFECTO` | *(opcional)* Cuenta que se usa si el mensaje no nombra ninguna |
+
+### Otra pareja, mismo código
+
+La app no está atada a Jose y Jeanny: cada pareja tiene **su propio
+despliegue** (otro servicio en Render) con **su propia hoja de Google** y sus
+propias variables de entorno. El código es el mismo, así que las mejoras les
+llegan a todos.
+
+Ejemplo: *Granito de Mostaza*, de Cristian y Daris, que cobran el 7 y el 22:
+
+```
+NOMBRE_APP=Granito de Mostaza
+USUARIOS_APP=Cristian,Daris
+CATEGORIAS_EGRESO=Hogar,Diezmo & ofrendas,Supermercado,Transporte,Salud,Entretenimiento,Deudas,Ahorros,Extras,Higiene Personal
+DIA_INICIO_CICLO=7
+SPREADSHEET_ID=<su hoja, no la de Jose y Jeanny>
+# python seguridad.py → CLAVE_CRISTIAN, CLAVE_DARIS, SECRETO_SESION
+# CORREOS_RESPONSABLES=Cristian:<correo>,Daris:<correo>
+```
+
+- `USUARIOS_APP` decide también los responsables de cada movimiento y de la
+  validación diaria; los nombres de `CORREOS_RESPONSABLES` y
+  `TELEGRAM_USUARIOS` tienen que coincidir con ellos.
+- Con `DIA_INICIO_CICLO=7` el «mes» va del 7 al 6 del siguiente: el cobro
+  del 7 lo abre y el del 22 cae dentro.
+- Las cuentas y tarjetas no van en el entorno: se dan de alta en la hoja
+  `Cuentas_y_Tarjetas` (o desde la pestaña Cuentas), igual que el
+  presupuesto de cada categoría en `Presupuesto_Mensual`.
+- Telegram es opcional: sin `TELEGRAM_*` la app funciona igual.
 
 ### Mantener el servicio despierto
 
