@@ -229,6 +229,93 @@ def clave_correcta(clave: str, guardado: str) -> bool:
     return hmac.compare_digest(calculado, esperado)
 
 
+# ── Contraseñas que la pareja puede cambiar ─────────────────────────────────
+# El hash de salida vive en una variable de entorno, y un proceso no puede
+# cambiar su propio entorno de forma permanente. Para que se pueda cambiar
+# desde la app hace falta guardarlo donde la app escriba: su hoja de Google.
+#
+# El problema es que las dos personas son editoras de esa hoja, así que sin
+# más podrían ponerse la contraseña del otro. Por eso lo guardado va FIRMADO
+# con SECRETO_SESION, que vive en el servidor y ellas nunca ven: una fila
+# editada a mano no cuadra con su firma y se ignora. Lo peor que consigue
+# quien manipule la hoja es borrar la fila y devolver al otro a la contraseña
+# con la que se le dio de alta.
+
+# La lectura de la hoja la instala app.py. No se importa `database` desde aquí
+# porque el generador de credenciales (python seguridad.py) es biblioteca
+# estándar pura a propósito, y `database` arrastra gspread y pandas.
+_almacen_de_claves = None
+
+
+def registrar_almacen_de_claves(leer) -> None:
+    """`leer()` devuelve {nombre: {'hash': ..., 'firma': ...}}."""
+    global _almacen_de_claves
+    _almacen_de_claves = leer
+
+
+def firmar_clave(nombre: str, hash_clave_: str) -> str:
+    """HMAC que demuestra que ese hash lo escribió esta app y no una mano."""
+    mensaje = f"{nombre}|{hash_clave_}".encode("utf-8")
+    return hmac.new(_secreto_sesion().encode("utf-8"), mensaje,
+                    hashlib.sha256).hexdigest()
+
+
+def se_puede_cambiar_clave() -> str:
+    """'' si se puede; si no, el motivo para enseñárselo a quien lo intente.
+
+    Sin SECRETO_SESION fijo se genera uno nuevo en cada arranque, con lo que la
+    firma dejaría de cuadrar al reiniciar y la contraseña volvería en silencio
+    a la del entorno. Mejor no ofrecerlo que ofrecerlo y que se deshaga solo.
+    """
+    if not _texto("SECRETO_SESION"):
+        return ("Falta SECRETO_SESION en el servidor. Sin él, la contraseña "
+                "nueva se perdería en el siguiente reinicio.")
+    if _almacen_de_claves is None:
+        return "La hoja de acceso no está disponible ahora mismo."
+    return ""
+
+
+def clave_vigente(nombre: str) -> str:
+    """El hash con el que comparar: el guardado si su firma cuadra, o el del
+    entorno. Nunca lanza: un fallo al leer la hoja deja entrar con la de
+    siempre en lugar de cerrarle la puerta a todo el mundo."""
+    del_entorno = USUARIOS.get(nombre, {}).get("clave", "")
+    if _almacen_de_claves is None:
+        return del_entorno
+    try:
+        guardadas = _almacen_de_claves() or {}
+    except Exception:
+        logger.exception("No se pudo leer la hoja de acceso")
+        return del_entorno
+
+    fila = guardadas.get(nombre) or {}
+    guardado, firma = str(fila.get("hash", "")), str(fila.get("firma", ""))
+    if not guardado:
+        return del_entorno
+    if not hmac.compare_digest(firma, firmar_clave(nombre, guardado)):
+        logger.warning(f"La contraseña guardada de {nombre} no está firmada por "
+                       f"esta app: se ignora y vale la del entorno.")
+        return del_entorno
+    return guardado
+
+
+# Mismo mínimo que pide el asistente de credenciales.
+MINIMO_CLAVE = 12
+
+
+def problemas_de_clave_nueva(actual: str, nueva: str, repetida: str) -> str:
+    """'' si la contraseña nueva vale; si no, qué le pasa, para decírselo."""
+    if not nueva:
+        return "Escribe la contraseña nueva."
+    if len(nueva) < MINIMO_CLAVE:
+        return f"Usa {MINIMO_CLAVE} caracteres o más."
+    if nueva != repetida:
+        return "Las dos contraseñas nuevas no coinciden."
+    if nueva == actual:
+        return "La nueva es igual que la de ahora."
+    return ""
+
+
 def problemas_de_configuracion() -> list:
     """Qué falta para que alguien pueda entrar. Lista vacía = todo listo."""
     if not USUARIOS:
@@ -841,7 +928,12 @@ def _comprobar_clave(siguiente: str, ip: str):
 
     # Con un nombre que no existe se comprueba igualmente un hash de descarte:
     # así tarda lo mismo y no se puede averiguar quién está dado de alta.
-    guardado = USUARIOS[nombre]["clave"] if nombre else _HASH_SEÑUELO
+    #
+    # Se consulta el almacén antes de decidir, y también con un nombre que no
+    # existe: si solo se leyera para los usuarios de verdad, un login tardaría
+    # distinto según el nombre y el descarte dejaría de servir para nada.
+    vigente = clave_vigente(nombre)
+    guardado = vigente if nombre else _HASH_SEÑUELO
     if not nombre or not clave_correcta(clave, guardado):
         return _fallo_de_acceso(nombre or str(request.form.get("usuario") or "")[:40],
                                 ip, siguiente, "contraseña")

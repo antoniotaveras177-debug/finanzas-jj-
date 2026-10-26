@@ -226,7 +226,7 @@ def preparar_hoja(ficha: dict, simular: bool) -> dict:
 
     import gspread
     from database import SHEET_NAMES, COLS_TRANSACCIONES, COLS_CUENTAS, \
-        COLS_PRESUPUESTO, COLS_VALIDACIONES, COLS_CATEGORIAS
+        COLS_PRESUPUESTO, COLS_VALIDACIONES, COLS_CATEGORIAS, COLS_ACCESO
 
     cliente_g, correo_sa = _cliente_google()
 
@@ -255,6 +255,9 @@ def preparar_hoja(ficha: dict, simular: bool) -> dict:
         "presupuesto":   COLS_PRESUPUESTO,
         "validaciones":  COLS_VALIDACIONES,
         "categorias":    COLS_CATEGORIAS,
+        # No se siembra: vacía significa «nadie se ha cambiado la
+        # contraseña todavía», y entonces valen las del .env.
+        "acceso":        COLS_ACCESO,
     }
     existentes = {w.title for w in hoja.worksheets()}
     for clave, cols in columnas.items():

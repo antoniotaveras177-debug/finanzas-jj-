@@ -103,6 +103,9 @@ class DobleDB:
         self.cuentas_insertadas, self.cuentas_actualizadas = [], []
         self.cuentas_eliminadas = []
         self.categorias_anadidas, self.categorias_quitadas = [], []
+        # Contraseñas que la pareja se ha cambiado. Vacío = todas las del
+        # entorno, que es el estado de una instancia recién entregada.
+        self.claves, self.claves_guardadas = {}, []
         self.lecturas = []
         self.fallar_escrituras = False
 
@@ -122,6 +125,17 @@ class DobleDB:
     def get_cuentas(self):
         self.lecturas.append("cuentas")
         return self._df(self.cuentas, D.COLS_CUENTAS)
+
+    def get_claves(self):
+        self.lecturas.append("acceso")
+        return {n: dict(v) for n, v in self.claves.items()}
+
+    def guardar_clave(self, nombre, hash_clave, firma):
+        self.claves_guardadas.append((nombre, hash_clave, firma))
+        if self.fallar_escrituras:
+            return False
+        self.claves[nombre] = {"hash": hash_clave, "firma": firma}
+        return True
 
     def get_categorias(self):
         self.lecturas.append("categorias")
