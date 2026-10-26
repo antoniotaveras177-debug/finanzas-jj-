@@ -607,7 +607,7 @@ def crear_vista_inicio(usuario: str = "") -> html.Div:
             html.Div(id="rango-activo", className="rango-activo"),
             html.Small(
                 f"Un «mes» va del día {DIA_INICIO_CICLO} al {DIA_INICIO_CICLO - 1} "
-                "del siguiente, porque los sueldos entran a mitad de mes. Los "
+                "del siguiente, para que arranque con la fecha de cobro. Los "
                 "saldos siempre muestran el estado actual.",
                 className="tenue d-block"),
         ], className="periodo", id="dashboard"),

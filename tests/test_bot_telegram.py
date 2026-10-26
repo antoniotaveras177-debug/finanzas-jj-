@@ -179,3 +179,15 @@ def test_pagada_sin_tarjeta_conocida_pregunta_cual():
 
 def test_ayuda():
     assert "/gasto" in atender(DobleDB(), "/ayuda")["text"]
+
+
+@pytest.mark.parametrize("texto, categoria", [
+    ("900 colmado TC Qik", "Supermercado"),
+    ("2000 ofrenda TC Qik", "Diezmo & ofrendas"),
+    ("5000 diezmo TC Qik", "Diezmo & ofrendas"),
+])
+def test_entiende_supermercado_y_diezmo_y_ofrendas(texto, categoria):
+    datos, error = B.interpretar_movimiento(
+        texto, ["Hogar", "Diezmo & ofrendas", "Supermercado", "Extras"], ["TC Qik"])
+    assert error is None
+    assert datos["Categoria"] == categoria

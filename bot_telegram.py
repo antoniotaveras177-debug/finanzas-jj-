@@ -65,6 +65,8 @@ USUARIOS = _usuarios_desde_entorno()
 SINONIMOS = {
     "Alimentación": ["super", "supermercado", "colmado", "comida", "almuerzo",
                      "cena", "desayuno", "restaurante", "mercado", "pizza"],
+    "Supermercado": ["super", "colmado", "mercado", "compra", "compras"],
+    "Diezmo & ofrendas": ["diezmo", "ofrenda", "ofrendas", "iglesia"],
     "Transporte": ["gasolina", "combustible", "uber", "taxi", "peaje",
                    "parqueo", "carro", "pasaje"],
     "Salud": ["farmacia", "medico", "doctor", "medicina", "clinica", "seguro"],
