@@ -52,6 +52,8 @@ import unicodedata
 from datetime import timedelta
 from urllib.parse import quote
 
+import marca
+
 try:
     from flask import (jsonify, make_response, redirect, render_template_string,
                        request, session)
@@ -119,7 +121,8 @@ DIGITOS_TOTP = 6
 VENTANA_TOTP = 1              # ±30 s de margen por relojes desajustados
 MINUTOS_SEGUNDO_PASO = 5      # cuánto dura el paso intermedio del login
 
-EMISOR_TOTP = "Finanzas JJ"
+# El nombre que la app de códigos del cliente muestra junto al segundo factor.
+EMISOR_TOTP = marca.NOMBRE_APP
 
 # Rutas que no exigen sesión. Cada una se defiende por su cuenta (ver regla 2).
 RUTAS_LIBRES = frozenset({
@@ -245,11 +248,17 @@ def generar_secreto_totp() -> str:
     return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
 
 
-def uri_otpauth(usuario: str, secreto: str) -> str:
-    """URI otpauth:// para dar de alta la cuenta en la app de códigos."""
-    etiqueta = quote(f"{EMISOR_TOTP}:{usuario}")
+def uri_otpauth(usuario: str, secreto: str, emisor: str = "") -> str:
+    """URI otpauth:// para dar de alta la cuenta en la app de códigos.
+
+    `emisor` se puede forzar porque el alta de un cliente genera credenciales
+    para OTRA instancia: ahí EMISOR_TOTP es el nombre de esta, no el suyo, y la
+    app de códigos del cliente acabaría mostrando la marca equivocada.
+    """
+    nombre = emisor or EMISOR_TOTP
+    etiqueta = quote(f"{nombre}:{usuario}")
     return (f"otpauth://totp/{etiqueta}?secret={secreto}"
-            f"&issuer={quote(EMISOR_TOTP)}&digits={DIGITOS_TOTP}&period={PASO_TOTP}")
+            f"&issuer={quote(nombre)}&digits={DIGITOS_TOTP}&period={PASO_TOTP}")
 
 
 def _bytes_base32(secreto: str) -> bytes:
@@ -505,7 +514,7 @@ _PLANTILLA_ACCESO = """<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Acceso — Finanzas JJ</title>
+<title>Acceso — {{ marca_app }}</title>
 <style nonce="{{ nonce }}">
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;display:flex;align-items:center;
@@ -539,7 +548,7 @@ _PLANTILLA_ACCESO = """<!doctype html>
   <main class="tarjeta">
     <div class="marca">
       <div class="icono">🔐</div>
-      <h1>Finanzas JJ</h1>
+      <h1>{{ marca_app }}</h1>
       <p>{{ "Confirma que eres tú" if segundo_paso else "Acceso privado" }}</p>
     </div>
 
@@ -573,9 +582,22 @@ _PLANTILLA_ACCESO = """<!doctype html>
       </form>
     {% endif %}
 
-    <p class="pista">Solo Jose y Jeanny tienen acceso a esta página.</p>
+    <p class="pista">{{ pista_acceso }}</p>
   </main>
 </body></html>"""
+
+
+def _pista_acceso() -> str:
+    """'Solo Ana y Luis tienen acceso a esta página.', con los nombres reales.
+
+    Con más de tres personas la frase deja de caber y de aportar, así que se
+    cambia por una genérica.
+    """
+    nombres = [n.strip() for n in USUARIOS_APP.split(",") if n.strip()]
+    if not nombres or len(nombres) > 3:
+        return "Esta página es privada."
+    verbo = "tiene" if len(nombres) == 1 else "tienen"
+    return f"Solo {marca.lista_natural(nombres)} {verbo} acceso a esta página."
 
 
 def _pagina_acceso(error: str = "", segundo_paso: bool = False,
@@ -592,6 +614,8 @@ def _pagina_acceso(error: str = "", segundo_paso: bool = False,
         siguiente=siguiente,
         problemas=list(problemas),
         csrf=token_csrf() if not problemas else "",
+        marca_app=marca.NOMBRE_APP,
+        pista_acceso=_pista_acceso(),
     )
     respuesta = make_response(html, codigo)
     respuesta.headers["Content-Security-Policy"] = (
@@ -856,7 +880,7 @@ def _comprobar_codigo(nombre: str, siguiente: str, ip: str):
 def _dejar_entrar(nombre: str, siguiente: str, ip: str):
     abrir_sesion(nombre)
     logger.info(f"{nombre} entró desde {ip}.")
-    _avisar(f"🔓 <b>{nombre}</b> entró en Finanzas JJ\n📍 {ip}")
+    _avisar(f"🔓 <b>{nombre}</b> entró en {marca.NOMBRE_APP}\n📍 {ip}")
     return redirect(siguiente)
 
 
@@ -913,7 +937,7 @@ def _asistente() -> None:
     import getpass
 
     print("\n" + "═" * 68)
-    print("  Finanzas JJ — credenciales de acceso")
+    print(f"  {marca.NOMBRE_APP} — credenciales de acceso")
     print("═" * 68)
     print("\nEsto NO se guarda en ningún fichero: copia la salida y pégala en")
     print("las variables de entorno de tu alojamiento (o en tu .env local).\n")
@@ -968,5 +992,153 @@ def _asistente() -> None:
     print("═" * 68 + "\n")
 
 
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║                     GENERADOR DESATENDIDO (para el alta)                  ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+# Alfabeto sin caracteres que se confunden al dictar una contraseña por
+# teléfono o al copiarla de una hoja impresa: ni O ni 0, ni l ni 1 ni I.
+_ALFABETO_CLAVE = "abcdefghijkmnpqrstuvwxyz23456789"
+
+
+def generar_clave_legible(grupos: int = 4, por_grupo: int = 4) -> str:
+    """Contraseña del tipo 'k7mp-x3rq-w9td-h2nf': fuerte y dictable.
+
+    Cuatro grupos de cuatro sobre 32 caracteres son 80 bits de entropía, muy
+    por encima de lo que protege el bloqueo por intentos fallidos, y a la vez
+    se puede leer en voz alta sin preguntar «¿era o cero?».
+    """
+    partes = ["".join(secrets.choice(_ALFABETO_CLAVE) for _ in range(por_grupo))
+              for _ in range(grupos)]
+    return "-".join(partes)
+
+
+def credenciales(nombres, con_totp: bool = True, claves: dict = None,
+                 emisor: str = "") -> dict:
+    """Credenciales completas para un alta, sin preguntar nada por teclado.
+
+    Es la pieza que usa `aprovisionar.py`: devuelve a la vez las contraseñas en
+    claro (para entregárselas a la pareja una sola vez) y las variables de
+    entorno ya listas (que solo llevan el hash). Quien llame se encarga de que
+    las contraseñas en claro no acaben en un fichero ni en un chat.
+    """
+    nombres = [n.strip() for n in nombres if n and n.strip()]
+    if not nombres:
+        raise ValueError("Hace falta al menos un usuario.")
+    repetidos = {n.lower() for n in nombres}
+    if len(repetidos) != len(nombres):
+        raise ValueError("Hay nombres de usuario repetidos.")
+
+    sufijos = {}
+    for nombre in nombres:
+        sufijo = sufijo_entorno(nombre)
+        if not sufijo:
+            raise ValueError(f"'{nombre}' no deja un nombre de variable usable.")
+        if sufijo in sufijos:
+            raise ValueError(
+                f"'{nombre}' y '{sufijos[sufijo]}' comparten la variable "
+                f"CLAVE_{sufijo}: cámbiale el nombre a uno de los dos."
+            )
+        sufijos[sufijo] = nombre
+
+    claves = {k.lower(): v for k, v in (claves or {}).items()}
+    entorno = {
+        "USUARIOS_APP": ",".join(nombres),
+        "SECRETO_SESION": secrets.token_urlsafe(48),
+    }
+    detalle = []
+
+    for nombre in nombres:
+        sufijo = sufijo_entorno(nombre)
+        clave = claves.get(nombre.lower()) or generar_clave_legible()
+        if len(clave) < 12:
+            raise ValueError(
+                f"La contraseña de {nombre} tiene {len(clave)} caracteres; "
+                f"la app exige 12 o más."
+            )
+        entorno[f"CLAVE_{sufijo}"] = hash_clave(clave)
+
+        ficha = {
+            "nombre": nombre,
+            "sufijo": sufijo,
+            "clave": clave,
+            "generada": nombre.lower() not in claves,
+        }
+        if con_totp:
+            secreto = generar_secreto_totp()
+            entorno[f"TOTP_{sufijo}"] = secreto
+            ficha["totp"] = secreto
+            ficha["otpauth"] = uri_otpauth(nombre, secreto, emisor)
+            # Para que quien entrega pueda comprobar en el momento que la app
+            # de códigos del cliente quedó bien sincronizada.
+            ficha["codigo_ahora"] = codigo_totp_ahora(secreto)
+        detalle.append(ficha)
+
+    return {"entorno": entorno, "usuarios": detalle}
+
+
+def lineas_env(entorno: dict) -> list:
+    """Las variables en el orden en que se leen mejor al pegarlas."""
+    primero = ["USUARIOS_APP", "SECRETO_SESION"]
+    resto = sorted(k for k in entorno if k not in primero)
+    return [f"{k}={entorno[k]}" for k in primero + resto if k in entorno]
+
+
+def _desatendido(nombres, con_totp: bool, como_json: bool) -> None:
+    import json as _json
+
+    datos = credenciales(nombres, con_totp=con_totp)
+
+    if como_json:
+        print(_json.dumps(datos, ensure_ascii=False, indent=2))
+        return
+
+    for linea in lineas_env(datos["entorno"]):
+        print(linea)
+
+    print("\n# ── Entregar a cada persona (esto NO va en el entorno) ──")
+    for u in datos["usuarios"]:
+        print(f"#   {u['nombre']}: contraseña {u['clave']}")
+        if u.get("otpauth"):
+            print(f"#   {' ' * len(u['nombre'])}  {u['otpauth']}")
+
+
+def _cli() -> None:
+    import argparse
+
+    analizador = argparse.ArgumentParser(
+        prog="seguridad.py",
+        description="Genera las credenciales de acceso de una instancia.",
+        epilog="Sin --usuarios arranca el asistente que pregunta por teclado.",
+    )
+    analizador.add_argument(
+        "--usuarios",
+        help="Nombres separados por comas, p. ej. \"Ana,Luis\". "
+             "Activa el modo desatendido con contraseñas generadas.",
+    )
+    analizador.add_argument(
+        "--sin-totp", action="store_true",
+        help="No generar segundo factor (no recomendado).",
+    )
+    analizador.add_argument(
+        "--json", action="store_true",
+        help="Salida en JSON, para consumirla desde otro script.",
+    )
+    args = analizador.parse_args()
+
+    if not args.usuarios:
+        if args.json or args.sin_totp:
+            analizador.error("--json y --sin-totp requieren --usuarios.")
+        _asistente()
+        return
+
+    try:
+        _desatendido(args.usuarios.split(","),
+                     con_totp=not args.sin_totp,
+                     como_json=args.json)
+    except ValueError as e:
+        analizador.error(str(e))
+
+
 if __name__ == "__main__":
-    _asistente()
+    _cli()

@@ -19,6 +19,10 @@ import gspread
 from google.oauth2.service_account import Credentials
 from dotenv import load_dotenv
 load_dotenv() # Esta es la llave que abre el archivo .env
+
+# Después de load_dotenv() y no antes: marca lee el entorno al importarse,
+# y si entrara primero no vería nada de lo que hay en el .env.
+import marca  # noqa: E402
 # ─── Configuración de logging ───────────────────────────────────────────────
 logging.basicConfig(
     level=logging.INFO,
@@ -38,6 +42,7 @@ SHEET_NAMES = {
     "cuentas":        "Cuentas_y_Tarjetas",
     "presupuesto":    "Presupuesto_Mensual",
     "validaciones":   "Validaciones_Diarias",
+    "categorias":     "Categorias",
 }
 
 # ID del documento de Google Sheets (se configura en .env o variable de entorno)
@@ -128,6 +133,13 @@ COLS_PRESUPUESTO = [
 # Quién confirmó, y qué día, que sus gastos están completos.
 COLS_VALIDACIONES = [
     "Fecha", "Responsable", "Estado", "Comentario", "Timestamp"
+]
+
+# Las categorías de cada tipo. Viven en la hoja y no en una constante para
+# que la pareja pueda añadir y quitar las suyas desde la app, sin que nadie
+# tenga que redesplegar. La primera vez se siembran con las de marca.py.
+COLS_CATEGORIAS = [
+    "Tipo", "Categoria"
 ]
 
 
@@ -303,6 +315,7 @@ class GoogleSheetsDB:
             "cuentas":       COLS_CUENTAS,
             "presupuesto":   COLS_PRESUPUESTO,
             "validaciones":  COLS_VALIDACIONES,
+            "categorias":    COLS_CATEGORIAS,
         }
         try:
             ws = self._spreadsheet.add_worksheet(
@@ -327,8 +340,33 @@ class GoogleSheetsDB:
         for key in SHEET_NAMES:
             self._get_worksheet(key)
         self._asegurar_columnas("cuentas", COLS_CUENTAS)
+        self._sembrar_categorias()
         logger.info("Hojas verificadas/inicializadas correctamente.")
         return True
+
+    def _sembrar_categorias(self) -> None:
+        """Deja en la hoja las categorías de marca.py si está recién creada.
+
+        Solo siembra cuando está vacía. Si la pareja ya ha borrado alguna, la
+        hoja manda: volver a sembrar aquí le devolvería las que quitó en cada
+        reinicio, y es justo lo que el editor de categorías viene a evitar.
+        """
+        ws = self._get_worksheet("categorias")
+        if ws is None:
+            return
+        try:
+            if len(ws.get_all_values()) > 1:
+                return
+            filas = [[tipo, cat] for tipo, lista in marca.CATEGORIAS.items()
+                     for cat in lista]
+            if filas:
+                ws.append_rows(filas, value_input_option="USER_ENTERED")
+                logger.info(f"Sembradas {len(filas)} categorías iniciales.")
+                self.invalidar_cache()
+        except Exception as e:
+            # Que no se puedan sembrar no puede impedir arrancar: sin hoja,
+            # get_categorias cae en las de marca.py y la app funciona igual.
+            logger.error(f"No se pudieron sembrar las categorías: {e}")
 
     def _asegurar_columnas(self, sheet_key: str, columnas: list) -> None:
         """
@@ -1044,6 +1082,131 @@ class GoogleSheetsDB:
             logger.error(f"Error al hacer upsert en presupuesto: {e}")
             return False
 
+    # ══════════════════════════════════════════════════════════════════════════
+    #  CATEGORÍAS — CRUD
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def get_categorias(self) -> dict:
+        """{'Ingreso': [...], 'Egreso': [...], 'Transferencia': [...]}.
+
+        Si la hoja no se puede leer o está vacía, devuelve las de marca.py: un
+        desplegable de categorías vacío deja la app inservible, así que aquí
+        nunca se devuelve un tipo sin opciones.
+        """
+        df = self._leer_cacheado("categorias", self._cargar_categorias)
+        salida = {tipo: [] for tipo in marca.CATEGORIAS}
+
+        if df is not None:
+            for _, fila in df.iterrows():
+                tipo = str(fila.get("Tipo", "")).strip()
+                cat = str(fila.get("Categoria", "")).strip()
+                if tipo in salida and cat and cat not in salida[tipo]:
+                    salida[tipo].append(cat)
+
+        for tipo, lista in salida.items():
+            if not lista:
+                salida[tipo] = list(marca.CATEGORIAS[tipo])
+        return salida
+
+    def _cargar_categorias(self) -> Optional[pd.DataFrame]:
+        ws = self._get_worksheet("categorias")
+        if ws is None:
+            return None
+        try:
+            data = ws.get_all_records(expected_headers=COLS_CATEGORIAS)
+            df = pd.DataFrame(data) if data else _empty_df(COLS_CATEGORIAS)
+            for col in COLS_CATEGORIAS:
+                if col not in df.columns:
+                    df[col] = ""
+            logger.info(f"Leídas {len(df)} categorías.")
+            return df
+        except Exception as e:
+            logger.error(f"Error al leer categorías: {e}")
+            return None
+
+    def add_categoria(self, tipo: str, nombre: str) -> tuple:
+        """Añade una categoría. Devuelve (ok, motivo) para poder explicar el no."""
+        tipo = str(tipo or "").strip()
+        nombre = " ".join(str(nombre or "").split())   # sin dobles espacios
+
+        if tipo not in marca.CATEGORIAS:
+            return False, f"'{tipo}' no es un tipo de movimiento."
+        if not nombre:
+            return False, "Escribe un nombre para la categoría."
+        if len(nombre) > 40:
+            return False, "El nombre no puede pasar de 40 caracteres."
+
+        actuales = self.get_categorias().get(tipo, [])
+        # Sin distinguir mayúsculas: 'Casa' y 'casa' serían dos entradas en el
+        # desplegable y una sola en la cabeza de quien las usa.
+        if any(c.lower() == nombre.lower() for c in actuales):
+            return False, f"'{nombre}' ya está en {tipo}."
+
+        ws = self._get_worksheet("categorias")
+        if ws is None:
+            return False, "No se pudo abrir la hoja de categorías."
+        try:
+            ws.append_row([tipo, nombre], value_input_option="USER_ENTERED")
+            self.invalidar_cache()
+            logger.info(f"Categoría añadida: {tipo} / {nombre}.")
+            return True, f"'{nombre}' añadida a {tipo}."
+        except Exception as e:
+            logger.error(f"Error al añadir la categoría {nombre}: {e}")
+            return False, "No se pudo guardar la categoría."
+
+    def categoria_en_uso(self, nombre: str) -> int:
+        """Cuántas transacciones usan esa categoría."""
+        df = self.get_transacciones(limit=None)
+        if df is None or df.empty or "Categoria" not in df.columns:
+            return 0
+        return int((df["Categoria"].astype(str).str.strip().str.lower()
+                    == str(nombre).strip().lower()).sum())
+
+    def delete_categoria(self, tipo: str, nombre: str) -> tuple:
+        """Quita una categoría. Devuelve (ok, motivo).
+
+        Se niega si hay movimientos que la usan: el histórico seguiría
+        enseñándola pero ya no se podría elegir, y el presupuesto del ciclo
+        apuntaría a una categoría que no existe en ningún desplegable. Antes de
+        quitarla hay que reclasificar esos movimientos.
+        """
+        tipo = str(tipo or "").strip()
+        nombre = str(nombre or "").strip()
+
+        actuales = self.get_categorias().get(tipo, [])
+        if not any(c.lower() == nombre.lower() for c in actuales):
+            return False, f"'{nombre}' no está en {tipo}."
+        if len(actuales) <= 1:
+            return False, (f"{tipo} se quedaría sin categorías. "
+                           f"Añade otra antes de quitar esta.")
+
+        usos = self.categoria_en_uso(nombre)
+        if usos:
+            return False, (f"'{nombre}' la usan {usos} movimiento(s). "
+                           f"Cámbiales la categoría antes de quitarla.")
+
+        ws = self._get_worksheet("categorias")
+        if ws is None:
+            return False, "No se pudo abrir la hoja de categorías."
+        try:
+            # De abajo arriba: borrar una fila mueve las de debajo, y de arriba
+            # abajo los índices que quedan por borrar dejarían de ser válidos.
+            filas = ws.get_all_values()
+            objetivo = [i for i, f in enumerate(filas[1:], start=2)
+                        if len(f) >= 2 and f[0].strip() == tipo
+                        and f[1].strip().lower() == nombre.lower()]
+            if not objetivo:
+                return False, f"No encontré '{nombre}' en la hoja."
+            for i in reversed(objetivo):
+                ws.delete_rows(i)
+            self.invalidar_cache()
+            logger.info(f"Categoría quitada: {tipo} / {nombre}.")
+            return True, f"'{nombre}' quitada de {tipo}."
+        except Exception as e:
+            logger.error(f"Error al quitar la categoría {nombre}: {e}")
+            return False, "No se pudo quitar la categoría."
+
+
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║                       FUNCIONES AUXILIARES                                ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
@@ -1133,7 +1296,9 @@ def _parse_monto(valor) -> float:
         return 0.0 if pd.isna(valor) else float(valor)
 
     txt = str(valor).strip()
-    for basura in ("RD$", "US$", "$", " ", "\u00a0"):
+    # El símbolo del cliente va primero: con MONEDA='€', un '€ 1,234'
+    # escrito a mano en la hoja se leería como 0 si no se quita aquí.
+    for basura in (marca.MONEDA, "RD$", "US$", "$", " ", "\u00a0"):
         txt = txt.replace(basura, "")
     if not txt:
         return 0.0

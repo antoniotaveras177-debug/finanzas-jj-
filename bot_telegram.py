@@ -34,6 +34,7 @@ import unicodedata
 from datetime import date
 
 from database import _parse_monto
+import marca
 import tarjetas
 
 logger = logging.getLogger(__name__)
@@ -103,7 +104,7 @@ def _esc(valor) -> str:
 
 
 def _rd(v) -> str:
-    return f"RD$ {float(v or 0):,.2f}"
+    return marca.moneda(v)
 
 
 _NUMERO = re.compile(r"^(?:rd\$|us\$|\$)?\d[\d.,]*$", re.IGNORECASE)

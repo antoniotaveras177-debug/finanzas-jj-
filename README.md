@@ -20,6 +20,8 @@ finanzas_pareja/
 ├── bot_telegram.py           # Registrar gastos y consultar tarjetas desde Telegram
 ├── temas.py                  # Registro de los temas de color (selector, gráficos)
 ├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
+├── marca.py                  # Lo que cambia de un cliente a otro
+├── aprovisionar.py           # Alta automática de un cliente nuevo
 │
 ├── tests/                    # Pruebas automáticas (pytest)
 ├── .github/workflows/        # CI: se ejecutan en cada push y pull request
@@ -40,6 +42,41 @@ finanzas_pareja/
 
 ---
 
+## 👥 Entregar la app a otra pareja
+
+La app se personaliza por variables de entorno: el nombre, la moneda, el tema
+y quién registra gastos salen de `marca.py`, no del código. Un despliegue es
+un cliente.
+
+Las **categorías** van un paso más allá: viven en la hoja de datos de cada
+pareja, que las añade y las quita desde la app misma (Plan → Categorías), sin
+que nadie tenga que redesplegar. `CATEGORIAS_JSON` solo decide con cuáles
+arranca una instancia nueva.
+
+Para dar de alta uno nuevo, con su hoja de datos, sus contraseñas y su segundo
+factor:
+
+```bash
+python aprovisionar.py --ficha-ejemplo > clientes/perez.json
+# rellenar la ficha
+python aprovisionar.py --ficha clientes/perez.json --simular   # ensayo en seco
+python aprovisionar.py --ficha clientes/perez.json             # de verdad
+```
+
+El recorrido completo —qué pedirle a la pareja, qué preparar una sola vez y
+qué hacer en la entrega— está en
+**[docs/ENTREGAR-A-UN-CLIENTE.md](docs/ENTREGAR-A-UN-CLIENTE.md)**.
+
+Para generar solo credenciales, sin dar de alta nada:
+
+```bash
+python seguridad.py --usuarios "Ana,Luis"          # listo para pegar en el entorno
+python seguridad.py --usuarios "Ana,Luis" --json   # para consumirlo desde otro script
+python seguridad.py                                # el asistente que pregunta
+```
+
+---
+
 ## 🚀 Configuración Inicial (Paso a Paso)
 
 ### 1. Configurar Google Sheets y Google Cloud
@@ -52,10 +89,14 @@ finanzas_pareja/
    | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito, Disponible_Credito, Disponible_Actualizado |
    | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
    | `Validaciones_Diarias` | Fecha, Responsable, Estado, Comentario, Timestamp |
+   | `Categorias` | Tipo, Categoria |
 
-   La hoja `Validaciones_Diarias` se crea sola la primera vez que se usa, y las
-   columnas de tarjeta (`Limite_Credito` y compañía) se añaden solas al arrancar
-   si todavía no están. Ver **Deuda de las tarjetas** más abajo.
+   `Validaciones_Diarias` y `Categorias` se crean solas: la primera cuando se
+   usa, y la segunda al arrancar, sembrada con las categorías de la instancia.
+   Desde entonces manda la hoja, que es lo que permite editarlas en la app.
+   Las columnas de tarjeta (`Limite_Credito` y compañía) también se añaden
+   solas al arrancar si todavía no están. Ver **Deuda de las tarjetas** más
+   abajo.
 
 2. **Crear un proyecto en Google Cloud Console** → https://console.cloud.google.com
 

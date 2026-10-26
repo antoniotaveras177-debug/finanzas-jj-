@@ -40,6 +40,7 @@ os.environ.setdefault("USUARIOS_APP", "Jose,Jeanny")
 os.environ.setdefault("SECRETO_SESION", "secreto-de-pruebas-no-vale-en-produccion")
 
 import database as D                                    # noqa: E402
+import marca as MK                                      # noqa: E402
 import seguridad as S                                   # noqa: E402
 
 _HASH_DE_PRUEBA = S.hash_clave(CLAVE_DE_PRUEBA)
@@ -84,18 +85,24 @@ class DobleDB:
     """
 
     def __init__(self, transacciones=None, cuentas=None,
-                 presupuesto=None, validaciones=None):
+                 presupuesto=None, validaciones=None, categorias=None):
         import pandas as pd
         self._pd = pd
         self.transacciones = transacciones or []
         self.cuentas = cuentas or []
         self.presupuesto = presupuesto or []
         self.validaciones = validaciones or []
+        # Las categorías son mutables aquí igual que en la hoja: la app
+        # las edita, así que el doble tiene que recordar el cambio.
+        self.categorias = ({k: list(v) for k, v in categorias.items()}
+                           if categorias else
+                           {k: list(v) for k, v in MK.CATEGORIAS.items()})
         # Registro de lo que la app intentó escribir
         self.insertadas, self.actualizadas, self.eliminadas = [], [], []
         self.presupuestos_guardados, self.validaciones_guardadas = [], []
         self.cuentas_insertadas, self.cuentas_actualizadas = [], []
         self.cuentas_eliminadas = []
+        self.categorias_anadidas, self.categorias_quitadas = [], []
         self.lecturas = []
         self.fallar_escrituras = False
 
@@ -115,6 +122,34 @@ class DobleDB:
     def get_cuentas(self):
         self.lecturas.append("cuentas")
         return self._df(self.cuentas, D.COLS_CUENTAS)
+
+    def get_categorias(self):
+        self.lecturas.append("categorias")
+        return {tipo: list(lista) for tipo, lista in self.categorias.items()}
+
+    def categoria_en_uso(self, nombre):
+        objetivo = str(nombre).strip().lower()
+        return sum(1 for t in self.transacciones
+                   if str(t.get("Categoria", "")).strip().lower() == objetivo)
+
+    # ── Escrituras de categorías ──────────────────────────────────────────
+    # El doble no repite las validaciones del original (que ya se prueban
+    # contra GoogleSheetsDB en tests/test_categorias.py): aquí solo guarda el
+    # cambio, para poder comprobar qué pidió la app.
+    def add_categoria(self, tipo, nombre):
+        self.categorias_anadidas.append((tipo, nombre))
+        if self.fallar_escrituras:
+            return False, "No se pudo guardar la categoría."
+        self.categorias.setdefault(tipo, []).append(nombre)
+        return True, f"'{nombre}' añadida a {tipo}."
+
+    def delete_categoria(self, tipo, nombre):
+        self.categorias_quitadas.append((tipo, nombre))
+        if self.fallar_escrituras:
+            return False, "No se pudo quitar la categoría."
+        self.categorias[tipo] = [c for c in self.categorias.get(tipo, [])
+                                 if c.lower() != str(nombre).lower()]
+        return True, f"'{nombre}' quitada de {tipo}."
 
     def get_presupuesto(self, mes_anio=None):
         self.lecturas.append("presupuesto")

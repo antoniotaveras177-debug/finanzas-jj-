@@ -20,6 +20,8 @@ construyen solos a partir de este diccionario.
 
 import json
 
+import marca
+
 # El orden es el del selector.
 TEMAS = {
     "rosa": {
@@ -82,7 +84,9 @@ TEMAS = {
     },
 }
 
-TEMA_POR_DEFECTO = "rosa"
+# Lo fija el cliente con TEMA_INICIAL; un valor que no exista cae en rosa,
+# porque un tema inventado dejaría la app sin variables de color.
+TEMA_POR_DEFECTO = marca.TEMA_INICIAL if marca.TEMA_INICIAL in TEMAS else "rosa"
 
 # Variables que todo bloque de tema tiene que definir en styles.css. Qué es
 # cada una está documentado en la sección 1 de la hoja de estilos.
