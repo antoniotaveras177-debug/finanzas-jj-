@@ -32,6 +32,7 @@ import stat
 import sys
 from datetime import datetime
 
+import marca
 import seguridad
 import temas
 
@@ -219,11 +220,13 @@ def preparar_hoja(ficha: dict, simular: bool) -> dict:
             "service_account": "simulado@ejemplo.iam.gserviceaccount.com",
             "compartida_con": list(ficha["correos"].values()),
             "cuentas_sembradas": len(ficha["cuentas"]),
+            "categorias_sembradas": sum(
+                len(v) for v in (ficha["categorias"] or marca.CATEGORIAS).values()),
         }
 
     import gspread
     from database import SHEET_NAMES, COLS_TRANSACCIONES, COLS_CUENTAS, \
-        COLS_PRESUPUESTO, COLS_VALIDACIONES
+        COLS_PRESUPUESTO, COLS_VALIDACIONES, COLS_CATEGORIAS
 
     cliente_g, correo_sa = _cliente_google()
 
@@ -251,6 +254,7 @@ def preparar_hoja(ficha: dict, simular: bool) -> dict:
         "cuentas":       COLS_CUENTAS,
         "presupuesto":   COLS_PRESUPUESTO,
         "validaciones":  COLS_VALIDACIONES,
+        "categorias":    COLS_CATEGORIAS,
     }
     existentes = {w.title for w in hoja.worksheets()}
     for clave, cols in columnas.items():
@@ -271,6 +275,7 @@ def preparar_hoja(ficha: dict, simular: bool) -> dict:
                     pass
 
     sembradas = _sembrar_cuentas(hoja, ficha, SHEET_NAMES["cuentas"], COLS_CUENTAS)
+    cats = _sembrar_categorias(hoja, ficha, SHEET_NAMES["categorias"])
 
     compartida = []
     for correo in ficha["correos"].values():
@@ -285,10 +290,27 @@ def preparar_hoja(ficha: dict, simular: bool) -> dict:
         "id": hoja.id,
         "url": f"https://docs.google.com/spreadsheets/d/{hoja.id}/edit",
         "creada": creada,
+        "categorias_sembradas": cats,
         "service_account": correo_sa,
         "compartida_con": compartida,
         "cuentas_sembradas": sembradas,
     }
+
+
+def _sembrar_categorias(hoja, ficha: dict, titulo: str) -> int:
+    """Deja en la hoja las categorías con las que arranca el cliente.
+
+    A partir de aquí manda la hoja: la pareja las añade y las quita desde la
+    app, y `CATEGORIAS_JSON` ya solo decide con cuáles empezaron.
+    """
+    cats = ficha["categorias"] or marca.CATEGORIAS
+    w = hoja.worksheet(titulo)
+    if len(w.get_all_values()) > 1:
+        return 0
+    filas = [[tipo, c] for tipo, lista in cats.items() for c in lista]
+    if filas:
+        w.append_rows(filas, value_input_option="USER_ENTERED")
+    return len(filas)
 
 
 def _sembrar_cuentas(hoja, ficha: dict, titulo: str, columnas: list) -> int:
@@ -589,6 +611,8 @@ def aprovisionar(ficha: dict, simular: bool, traefik: bool, rehacer: bool) -> di
         print(f"    compartida con {', '.join(hoja['compartida_con'])}{futuro}")
     if hoja["cuentas_sembradas"]:
         print(f"    {hoja['cuentas_sembradas']} cuenta(s) inicial(es) escritas{futuro}")
+    if hoja["categorias_sembradas"]:
+        print(f"    {hoja['categorias_sembradas']} categorías iniciales{futuro}")
 
     print("  · escribiendo la instancia…")
     _escribir_privado(os.path.join(destino, ".env"),

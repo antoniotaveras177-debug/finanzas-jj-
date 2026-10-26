@@ -44,7 +44,15 @@ RESPONSABLES   = marca.responsables()
 TIPOS          = ["Ingreso", "Egreso", "Transferencia"]
 TIPOS_CUENTA   = ["Cuenta de Ahorro", "Tarjeta de Crédito", "Préstamo", "Fondo Inversión"]
 
-CATEGORIAS = marca.CATEGORIAS
+def categorias() -> dict:
+    """Las categorías del cliente, de su hoja de datos.
+
+    Se consultan en cada uso en lugar de guardarse en una constante: la pareja
+    las edita desde la app, y con una constante el cambio no se vería hasta
+    reiniciar. La lectura va por la caché de `database`, así que preguntar a
+    menudo no cuesta una llamada a Google cada vez.
+    """
+    return db.get_categorias()
 
 # Colores semánticos. Son variables CSS y no hex fijos: cada tema les da su
 # propio tono en assets/styles.css, y la página entera cambia con un solo
@@ -203,7 +211,7 @@ def _webhook_telegram():
 
     try:
         respuesta = bot_telegram.procesar_update(
-            request.get_json(silent=True) or {}, db, RESPONSABLES, CATEGORIAS)
+            request.get_json(silent=True) or {}, db, RESPONSABLES, categorias())
     except Exception:
         # Un 500 haría que Telegram reintentara el mismo mensaje sin parar.
         logger.exception("Error atendiendo el webhook de Telegram")
@@ -660,7 +668,7 @@ def crear_formulario(usuario: str = "") -> html.Section:
         dbc.Row([
             dbc.Col(campo("Categoría", dbc.Select(
                 id="inp-categoria",
-                options=[{"label": c, "value": c} for c in CATEGORIAS["Egreso"]],
+                options=[{"label": c, "value": c} for c in categorias()["Egreso"]],
             ), "inp-categoria"), xs=12, sm=6),
             dbc.Col(campo("Cuenta / tarjeta", dbc.Select(
                 id="inp-cuenta",
@@ -940,7 +948,7 @@ def crear_formulario_presupuesto() -> html.Section:
         dbc.Alert(id="alerta-presupuesto", is_open=False, dismissable=True, className="mb-3"),
         campo("Categoría", dbc.Select(
             id="inp-pres-cat",
-            options=[{"label": c, "value": c} for c in CATEGORIAS["Egreso"]],
+            options=[{"label": c, "value": c} for c in categorias()["Egreso"]],
         ), "inp-pres-cat"),
         dbc.Row([
             dbc.Col(campo(f"Presupuesto ({marca.MONEDA})", _numero("inp-pres-monto"),
@@ -989,12 +997,78 @@ def crear_apariencia() -> html.Section:
     ], icono="fa-palette")
 
 
+def _lista_categorias(cats: dict) -> list:
+    """Las categorías agrupadas por tipo, cada una con su botón de quitar."""
+    bloques = []
+    for tipo in TIPOS:
+        bloques.append(html.Div([
+            html.Div(tipo, className="campo-etiqueta"),
+            dbc.ListGroup([
+                dbc.ListGroupItem([
+                    html.Span(c),
+                    dbc.Button(
+                        html.I(className="fas fa-xmark"),
+                        # Tipo y nombre van en el propio id: así el callback
+                        # sabe qué quitar sin tener que adivinar separadores
+                        # dentro de un nombre que la pareja escribe libremente.
+                        id={"type": "cat-quitar", "tipo": tipo, "nombre": c},
+                        color="danger", outline=True, size="sm", n_clicks=0,
+                        title=f"Quitar {c}",
+                    ),
+                ], className="d-flex justify-content-between align-items-center")
+                for c in cats.get(tipo, [])
+            ], flush=True, className="mb-3"),
+        ]))
+    return bloques
+
+
+def crear_hoja_categorias() -> dbc.Offcanvas:
+    """El editor de categorías: una hoja que sube desde abajo.
+
+    Las categorías viven en la hoja de datos de la pareja, así que lo que se
+    toque aquí vale para los desplegables, para la lectura de facturas y para
+    los gastos que entran por Telegram.
+    """
+    return dbc.Offcanvas([
+        dbc.Alert(id="alerta-categorias", is_open=False, dismissable=True,
+                  className="mb-3"),
+        html.Div(id="lista-categorias"),
+        html.Hr(),
+        dbc.Row([
+            dbc.Col(campo("Tipo", dbc.Select(
+                id="inp-cat-tipo",
+                options=[{"label": x, "value": x} for x in TIPOS],
+                value="Egreso",
+            ), "inp-cat-tipo"), xs=12, sm=5),
+            dbc.Col(campo("Nueva categoría", dbc.Input(
+                id="inp-cat-nombre", placeholder="Colegio", maxLength=40,
+            ), "inp-cat-nombre"), xs=12, sm=7),
+        ]),
+        dbc.Button([html.I(className="fas fa-plus me-2"), "Añadir"],
+                   id="btn-cat-anadir", color="primary", n_clicks=0,
+                   className="w-100 mt-2"),
+    ], id="hoja-categorias", title="Categorías", placement="bottom",
+        is_open=False, className="hoja-categorias")
+
+
+def crear_gestor_categorias() -> html.Section:
+    return tarjeta("Categorías", [
+        html.P("Las de gasto, ingreso y transferencia que salen en los "
+               "desplegables. Son de esta pareja: lo que cambies aquí no "
+               "afecta a nadie más.", className="tenue mb-3"),
+        dbc.Button([html.I(className="fas fa-tags me-2"), "Editar categorías"],
+                   id="btn-abrir-categorias", color="primary", outline=True,
+                   n_clicks=0, className="w-100"),
+    ], icono="fa-tags")
+
+
 def crear_vista_plan() -> html.Div:
     return html.Div([
         tarjeta([html.Span("Presupuesto vs. realidad "),
                  html.Span(id="periodo-semaforo", className="tenue")],
                 html.Div(id="tabla-presupuesto-semaforo"), icono="fa-traffic-light"),
         crear_formulario_presupuesto(),
+        crear_gestor_categorias(),
         crear_apariencia(),
     ], id="vista-plan", className="vista vista-estrecha")
 
@@ -1057,6 +1131,9 @@ def servir_layout() -> html.Div:
         dcc.Store(id="store-rango-fechas"),
         dcc.Store(id="store-presupuesto-crudo"),
         dcc.Store(id="store-categoria-edicion"),
+        # Sube cada vez que se añade o quita una categoría: es lo que
+        # hace que los desplegables se refresquen sin recargar.
+        dcc.Store(id="store-categorias-version", data=0),
         dcc.Store(id="store-validaciones"),
         dcc.Store(id="store-cuenta-a-eliminar"),
         # El tema vive en el navegador (localStorage): se recuerda en la
@@ -1077,6 +1154,7 @@ def servir_layout() -> html.Div:
 
         crear_barra_pestanas(),
         crear_hoja_temas(),
+        crear_hoja_categorias(),
 
         # Modal de confirmación de eliminación
         dbc.Modal([
@@ -1274,13 +1352,15 @@ def actualizar_kpis(balances, presup_data, txs_data, rango, cuentas_data=None):
     Output("inp-categoria", "value"),
     Input("inp-tipo", "value"),
     Input("store-categoria-edicion", "data"),
+    Input("store-categorias-version", "data"),
+    State("inp-categoria", "value"),
 )
-def actualizar_categorias(tipo, cat_edicion):
+def actualizar_categorias(tipo, cat_edicion, _version, cat_actual):
     # Si la app arranca sin tipo seleccionado, usamos Egreso por defecto
     if not tipo:
         tipo = "Egreso"
 
-    cats = list(CATEGORIAS.get(tipo, []))
+    cats = list(categorias().get(tipo, []))
 
     # Al cargar una transacción para editar hay que respetar su categoría
     # original: antes el cambio de "Tipo" la reseteaba siempre a la primera de
@@ -1294,6 +1374,12 @@ def actualizar_categorias(tipo, cat_edicion):
             return [{"label": c, "value": c} for c in cats], cat
 
     opts = [{"label": c, "value": c} for c in cats]
+
+    # Si lo que disparó esto fue editar las categorías, no se pierde lo que
+    # hubiera elegido a medias: solo se refresca la lista.
+    if (any("store-categorias-version" in d for d in disparadores)
+            and cat_actual in cats):
+        return opts, cat_actual
 
     return opts, (cats[0] if cats else None)
 
@@ -1545,8 +1631,9 @@ def leer_factura(contenido, nombre, tipo):
         logger.exception("No se pudo decodificar el archivo subido")
         return (_aviso_factura("danger", "No se pudo leer el archivo subido."),) + sin_cambios
 
-    categorias = CATEGORIAS.get(tipo or "Egreso", CATEGORIAS["Egreso"])
-    resultado = facturas.extraer_factura(datos, media_type, categorias)
+    cats = categorias()
+    permitidas = cats.get(tipo or "Egreso") or cats["Egreso"]
+    resultado = facturas.extraer_factura(datos, media_type, permitidas)
 
     if not resultado.get("ok"):
         return (_aviso_factura("danger", resultado.get("error", "Error desconocido."),
@@ -2727,6 +2814,68 @@ def quitar_cuenta(n_quitar, n_cancelar, n_confirmar, nombre, pendiente, txs, n_i
             "❌ No se pudo quitar. Inténtalo de nuevo.", "danger") + (no_update,)
 
     return (False, no_update, None) + nada
+
+
+# ── 17b. Categorías: añadir y quitar desde la app ─────────────────────────────
+
+app.clientside_callback(
+    """function (a) { return true; }""",
+    Output("hoja-categorias", "is_open"),
+    Input("btn-abrir-categorias", "n_clicks"),
+    prevent_initial_call=True,
+)
+
+
+@app.callback(
+    Output("alerta-categorias", "children"),
+    Output("alerta-categorias", "color"),
+    Output("alerta-categorias", "is_open"),
+    Output("store-categorias-version", "data"),
+    Output("inp-cat-nombre", "value"),
+    Input("btn-cat-anadir", "n_clicks"),
+    Input({"type": "cat-quitar", "tipo": ALL, "nombre": ALL}, "n_clicks"),
+    State("inp-cat-tipo", "value"),
+    State("inp-cat-nombre", "value"),
+    State("store-categorias-version", "data"),
+    prevent_initial_call=True,
+)
+def editar_categorias(_anadir, _quitar, tipo, nombre, version):
+    """Añade o quita una categoría y dice en voz alta qué ha pasado.
+
+    `database` devuelve (ok, motivo) en lugar de un booleano porque un «no»
+    aquí siempre tiene una razón que la pareja necesita leer: que ya existe,
+    que la usan 12 movimientos, que el tipo se quedaría sin ninguna.
+    """
+    nada = (no_update,) * 5
+    disparo = callback_context.triggered_id
+    if not disparo:
+        return nada
+
+    # Una lista recién pintada trae n_clicks=0 en cada botón de quitar. Sin
+    # esto, volver a dibujarla borraría una categoría por su cuenta.
+    if not (callback_context.triggered[0].get("value") or 0):
+        return nada
+
+    if disparo == "btn-cat-anadir":
+        ok, motivo = db.add_categoria(tipo, nombre)
+        return (motivo, "success" if ok else "warning", True,
+                (version or 0) + (1 if ok else 0),
+                "" if ok else no_update)
+
+    ok, motivo = db.delete_categoria(disparo.get("tipo"), disparo.get("nombre"))
+    return (motivo, "success" if ok else "warning", True,
+            (version or 0) + (1 if ok else 0), no_update)
+
+
+@app.callback(
+    Output("lista-categorias", "children"),
+    Output("inp-pres-cat", "options"),
+    Input("store-categorias-version", "data"),
+)
+def refrescar_categorias(_version):
+    cats = categorias()
+    return (_lista_categorias(cats),
+            [{"label": c, "value": c} for c in cats["Egreso"]])
 
 
 # ── 18. Tema, recordado en el navegador ──────────────────────────────────────

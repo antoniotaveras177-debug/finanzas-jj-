@@ -95,7 +95,9 @@ def test_editar_conserva_la_categoria_original(llamar):
     respuesta = llamar(
         [("inp-categoria", "options"), ("inp-categoria", "value")],
         [("inp-tipo", "value", "Egreso"),
-         ("store-categoria-edicion", "data", {"categoria": "Transporte", "n": 1})],
+         ("store-categoria-edicion", "data", {"categoria": "Transporte", "n": 1}),
+         ("store-categorias-version", "data", 0)],
+        estado=[("inp-categoria", "value", None)],
         disparado=["store-categoria-edicion.data"],
     )
     assert respuesta["inp-categoria"]["value"] == "Transporte"
@@ -105,7 +107,9 @@ def test_una_categoria_antigua_fuera_de_lista_se_conserva(llamar):
     respuesta = llamar(
         [("inp-categoria", "options"), ("inp-categoria", "value")],
         [("inp-tipo", "value", "Egreso"),
-         ("store-categoria-edicion", "data", {"categoria": "Categoría Vieja", "n": 1})],
+         ("store-categoria-edicion", "data", {"categoria": "Categoría Vieja", "n": 1}),
+         ("store-categorias-version", "data", 0)],
+        estado=[("inp-categoria", "value", None)],
         disparado=["store-categoria-edicion.data"],
     )
     assert respuesta["inp-categoria"]["value"] == "Categoría Vieja"

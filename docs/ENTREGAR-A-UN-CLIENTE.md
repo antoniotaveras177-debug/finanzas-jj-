@@ -82,12 +82,16 @@ Mándales esto tal cual por WhatsApp. Son siete preguntas.
 >    frambuesa o eléctrico? Luego cada uno puede cambiarlo en su móvil.
 > 6. ¿Quieren avisos al instante en un grupo de Telegram? Si sí, que creen el
 >    grupo con los dos y te digan cuándo, para añadir el bot.
-> 7. ¿Les sirven estas categorías de gasto, o quieren cambiar alguna?
+> 7. ¿Les sirven estas categorías de gasto, o quieren cambiar alguna? (Esto
+>    lo pueden cambiar ellos después desde la app, pero arrancar con las
+>    suyas les ahorra el primer rato.)
 >    Hogar, Alimentación, Transporte, Salud, Diezmo, Entretenimiento, Deudas,
 >    Ahorros, Extras, Higiene Personal.
 
-La séptima importa más de lo que parece: las categorías de defecto incluyen
-`Diezmo`, que no todo el mundo usa, y a un negocio le hacen falta otras.
+La séptima importa menos que antes, porque **las categorías se editan desde la
+app** (Plan → Categorías): la ficha solo decide con cuáles arrancan. Aun así
+conviene preguntar, porque las de defecto incluyen `Diezmo`, que no todo el
+mundo usa, y a un negocio le hacen falta otras.
 
 ---
 
@@ -134,7 +138,7 @@ Lo que conviene saber de algunos campos:
 | `slug` | El nombre de la carpeta y del contenedor. Si lo dejas vacío se deduce. |
 | `puerto` | **Uno distinto por cliente** si van en el mismo servidor sin Traefik. |
 | `hoja` | `null` crea la hoja. Con un ID, usa una que ya exista (ver abajo). |
-| `categorias` | `null` deja las de siempre. Si no, los tres tipos completos. |
+| `categorias` | Con cuáles **arranca**. `null` deja las de siempre. Después se editan en la app. |
 | `dia_inicio_ciclo` | Entre 1 y 28, para que el día exista también en febrero. |
 | `tema` | Con qué color abre la app. Vacío deja el de serie. |
 | `tipo` de cuenta | Solo `Cuenta de Ahorro`, `Tarjeta de Crédito`, `Préstamo` o `Fondo Inversión`. |
@@ -254,7 +258,7 @@ Dilo antes de que lo descubran:
 - **No pueden cambiar su propia contraseña.** Hay que regenerarla y
   redesplegar. Es la limitación más molesta de todas.
 - **No pueden añadir usuarios** ellos mismos: las claves son variables de
-  entorno.
+  entorno. Las categorías sí: están en su hoja y se editan desde la app.
 - **Las facturas se envían a un proveedor de IA** para leerlas. Esto se dice
   siempre, en la conversación y por escrito.
 - **Un proceso sirve a un cliente.** Es la razón de que cada uno tenga su

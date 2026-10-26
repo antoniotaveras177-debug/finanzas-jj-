@@ -44,9 +44,14 @@ finanzas_pareja/
 
 ## 👥 Entregar la app a otra pareja
 
-La app se personaliza por variables de entorno: el nombre, la moneda, las
-categorías y quién registra gastos salen de `marca.py`, no del código. Un
-despliegue es un cliente.
+La app se personaliza por variables de entorno: el nombre, la moneda, el tema
+y quién registra gastos salen de `marca.py`, no del código. Un despliegue es
+un cliente.
+
+Las **categorías** van un paso más allá: viven en la hoja de datos de cada
+pareja, que las añade y las quita desde la app misma (Plan → Categorías), sin
+que nadie tenga que redesplegar. `CATEGORIAS_JSON` solo decide con cuáles
+arranca una instancia nueva.
 
 Para dar de alta uno nuevo, con su hoja de datos, sus contraseñas y su segundo
 factor:
@@ -84,10 +89,14 @@ python seguridad.py                                # el asistente que pregunta
    | `Cuentas_y_Tarjetas` | Nombre_Cuenta, Tipo_Cuenta, Balance_Inicial, Limite_Credito, Disponible_Credito, Disponible_Actualizado |
    | `Presupuesto_Mensual` | Mes_Anio, Categoria, Presupuesto_Asignado, Porcentaje_Tope |
    | `Validaciones_Diarias` | Fecha, Responsable, Estado, Comentario, Timestamp |
+   | `Categorias` | Tipo, Categoria |
 
-   La hoja `Validaciones_Diarias` se crea sola la primera vez que se usa, y las
-   columnas de tarjeta (`Limite_Credito` y compañía) se añaden solas al arrancar
-   si todavía no están. Ver **Deuda de las tarjetas** más abajo.
+   `Validaciones_Diarias` y `Categorias` se crean solas: la primera cuando se
+   usa, y la segunda al arrancar, sembrada con las categorías de la instancia.
+   Desde entonces manda la hoja, que es lo que permite editarlas en la app.
+   Las columnas de tarjeta (`Limite_Credito` y compañía) también se añaden
+   solas al arrancar si todavía no están. Ver **Deuda de las tarjetas** más
+   abajo.
 
 2. **Crear un proyecto en Google Cloud Console** → https://console.cloud.google.com
 
