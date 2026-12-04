@@ -13,13 +13,12 @@ from datetime import date, datetime, timedelta
 import base64
 
 import dash
-from dash import dcc, html, Input, Output, State, ALL, callback_context, no_update, dash_table
-from dash.dash_table.Format import Format, Group, Scheme
+from dash import dcc, html, Input, Output, State, ALL, callback_context, no_update
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
 
-from database import (db, DIA_INICIO_CICLO, TIPOS_PASIVO, CATEGORIA_DEUDAS,
+from database import (db, TIPOS_PASIVO, CATEGORIA_DEUDAS,
                       deuda_de, pagos_a_deudas, mapa_tipos_cuenta,
                       es_pago_de_deuda,
                       inicio_ciclo, fin_ciclo, etiqueta_ciclo, desplazar_ciclos)
@@ -381,6 +380,11 @@ def rango_o_defecto(rango: dict):
 def etiqueta_periodo(rango: dict) -> str:
     """Nombre legible del período, para los títulos de las tarjetas."""
     periodo = (rango or {}).get("periodo") or "mes_actual"
+    if periodo == "ciclo":
+        etiquetas = (rango or {}).get("etiquetas") or []
+        if len(etiquetas) > 1:
+            return f"{len(etiquetas)} ciclos"
+        return f"Ciclo {ciclo_es(inicio_ciclo(rango.get('inicio')))}"
     return ETIQUETAS_PERIODO.get(periodo, ETIQUETAS_PERIODO["mes_actual"])
 
 
@@ -465,19 +469,22 @@ def semaforo_badge(semaforo: str) -> html.Span:
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 #
 # La app se maneja como una app de móvil: una barra arriba con lo justo, una
-# barra de pestañas abajo al alcance del pulgar y cinco vistas que se turnan.
-# Todas las vistas están SIEMPRE en la página (los callbacks necesitan sus
-# componentes); assets/app.js solo decide cuál se ve, sin ir al servidor.
-# En pantallas grandes la barra de pestañas pasa a ser un riel a la izquierda.
+# barra de pestañas abajo al alcance del pulgar y cuatro vistas que se turnan,
+# como en las apps de gastos de bolsillo: Movimientos (la que se abre),
+# Estadísticas, Cuentas y Más. Registrar no es una pestaña sino el botón «+»
+# que flota encima. Todas las vistas están SIEMPRE en la página (los callbacks
+# necesitan sus componentes); assets/app.js solo decide cuál se ve, sin ir al
+# servidor. En pantallas grandes la barra pasa a ser un riel a la izquierda.
 
 VISTAS = [
     # (id, icono, etiqueta)
-    ("inicio",      "fa-house",         "Inicio"),
-    ("movimientos", "fa-receipt",       "Movimientos"),
-    ("registrar",   "fa-plus",          "Registrar"),
-    ("cuentas",     "fa-credit-card",   "Cuentas"),
-    ("plan",        "fa-bullseye",      "Plan"),
+    ("movimientos",  "fa-receipt",     "Movimientos"),
+    ("estadisticas", "fa-chart-pie",   "Estadísticas"),
+    ("cuentas",      "fa-wallet",      "Cuentas"),
+    ("mas",          "fa-ellipsis",    "Más"),
 ]
+
+DIAS_SEMANA = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
 
 
 def usuario_actual() -> str:
@@ -536,7 +543,7 @@ def crear_barra_superior(usuario: str = "") -> html.Header:
 
 
 def crear_barra_pestanas() -> html.Nav:
-    """Las cinco vistas. La del medio (Registrar) va resaltada."""
+    """Las cuatro vistas, abajo."""
     return html.Nav([
         html.Button([
             html.Span(html.I(className=f"fas {icono}"), className="tab-icono"),
@@ -544,6 +551,32 @@ def crear_barra_pestanas() -> html.Nav:
         ], type="button", className=f"tab tab-{vista}", **{"data-tab": vista})
         for vista, icono, etiqueta in VISTAS
     ], className="barra-pestanas", **{"aria-label": "Secciones"})
+
+
+def crear_boton_nuevo() -> html.Button:
+    """El «+» flotante: abre el formulario en blanco, salga de donde salga."""
+    return html.Button(html.I(className="fas fa-plus"), id="btn-nuevo",
+                       type="button", className="fab", n_clicks=0,
+                       title="Registrar", **{"data-tab": "registrar",
+                                             "aria-label": "Registrar"})
+
+
+def navegador_ciclo(sufijo: str) -> html.Div:
+    """‹ nov 2026 › — pasa de un ciclo al anterior o al siguiente.
+
+    Hay uno en Movimientos y otro en Estadísticas (cada componente necesita
+    su propio id), pero mueven el mismo `store-ciclo`: cambiar de ciclo en una
+    vista lo cambia en la otra.
+    """
+    return html.Div([
+        html.Button(html.I(className="fas fa-chevron-left"), id=f"nav-ant-{sufijo}",
+                    type="button", className="nav-flecha", n_clicks=0,
+                    title="Ciclo anterior", **{"aria-label": "Ciclo anterior"}),
+        html.Div(id=f"nav-etq-{sufijo}", className="nav-etiqueta"),
+        html.Button(html.I(className="fas fa-chevron-right"), id=f"nav-sig-{sufijo}",
+                    type="button", className="nav-flecha", n_clicks=0,
+                    title="Ciclo siguiente", **{"aria-label": "Ciclo siguiente"}),
+    ], className="nav-ciclo")
 
 
 def tarjeta(titulo, cuerpo, icono=None, id_=None, extra=None, clase="") -> html.Section:
@@ -565,7 +598,7 @@ def campo(etiqueta, control, html_for=None, clase="") -> html.Div:
                      control], className=f"campo {clase}".strip())
 
 
-# ── Inicio ───────────────────────────────────────────────────────────────────
+# ── Validación diaria (va arriba en Movimientos) ─────────────────────────────
 
 def crear_tarjeta_validacion(usuario: str = "") -> html.Section:
     """Permite validar los gastos de ayer sin salir de la app."""
@@ -596,54 +629,41 @@ def crear_tarjeta_validacion(usuario: str = "") -> html.Section:
     )
 
 
-def crear_vista_inicio(usuario: str = "") -> html.Div:
+def crear_vista_estadisticas() -> html.Div:
+    """El pastel del ciclo con sus categorías, la tendencia y el resumen."""
     return html.Div([
-        # Lo primero que se ve: cuánto tienes de verdad.
-        html.Div(id="hero-patrimonio", className="hero"),
-
-        html.Div(id="resumen-tarjetas-inicio"),
-
-        html.Div([
-            segmentado("filtro-periodo", [
-                {"label": "Ciclo", "value": "mes_actual"},
-                {"label": "Trimestre", "value": "trimestre_actual"},
-                {"label": "Año", "value": "anio_actual"},
-                {"label": "Todo", "value": "todo"},
-            ], "mes_actual", "segmentado-periodo"),
-            html.Div(id="rango-activo", className="rango-activo"),
-            html.Small(
-                f"Un «mes» va del día {DIA_INICIO_CICLO} al {DIA_INICIO_CICLO - 1} "
-                "del siguiente, para que arranque con la fecha de cobro. Los "
-                "saldos siempre muestran el estado actual.",
-                className="tenue d-block"),
-        ], className="periodo", id="dashboard"),
-
-        html.Div(dbc.Row(id="kpi-row", className="g-2 g-md-3"), className="kpis"),
-
-        crear_tarjeta_validacion(usuario),
-
+        navegador_ciclo("est"),
+        segmentado("stats-tipo", [{"label": "Gastos", "value": "Egreso"},
+                                  {"label": "Ingresos", "value": "Ingreso"}],
+                   "Egreso", "segmentado-stats"),
         dbc.Row([
             dbc.Col(tarjeta(
-                [html.Span("Ingresos vs. egresos "),
-                 html.Span(id="periodo-barras", className="tenue")],
-                dcc.Graph(id="grafico-ing-vs-egr",
-                          config={"displayModeBar": False, "responsive": True}),
-                icono="fa-chart-column"), xs=12, lg=7),
-            dbc.Col(tarjeta(
-                [html.Span("Gastos por categoría "),
+                [html.Span(id="titulo-donut"), " ",
                  html.Span(id="periodo-donut", className="tenue")],
-                dcc.Graph(id="grafico-donut",
-                          config={"displayModeBar": False, "responsive": True}),
-                icono="fa-chart-pie"), xs=12, lg=5),
+                [dcc.Graph(id="grafico-donut", className="grafico-donut",
+                           config={"displayModeBar": False, "responsive": True}),
+                 html.Div(id="lista-stats", className="lista-stats")],
+                icono="fa-chart-pie"), xs=12, lg=6),
+            dbc.Col([
+                tarjeta(
+                    [html.Span("Ingresos vs. gastos "),
+                     html.Span(id="periodo-barras", className="tenue")],
+                    dcc.Graph(id="grafico-ing-vs-egr",
+                              config={"displayModeBar": False, "responsive": True}),
+                    icono="fa-chart-column"),
+                tarjeta("Resumen", html.Div(dbc.Row(id="kpi-row", className="g-2"),
+                                            className="kpis"),
+                        icono="fa-gauge"),
+            ], xs=12, lg=6),
         ], className="g-3"),
-    ], id="vista-inicio", className="vista")
+    ], id="vista-estadisticas", className="vista")
 
 
 # ── Registrar ────────────────────────────────────────────────────────────────
 
 def crear_formulario(usuario: str = "") -> html.Section:
     """Registro de transacciones, pensado para hacerlo con una mano."""
-    return tarjeta("Nueva transacción", [
+    return tarjeta(html.Span("Nueva transacción", id="titulo-formulario"), [
         dbc.Alert(id="alerta-formulario", is_open=False, dismissable=True, className="mb-3"),
 
         segmentado("inp-tipo", TIPOS, "Egreso", "segmentado-tipo"),
@@ -714,6 +734,11 @@ def crear_formulario(usuario: str = "") -> html.Section:
 
         dbc.Button(BTN_GUARDAR_TXT, id="btn-guardar", color="primary", size="lg",
                    className="w-100 btn-principal", n_clicks=0),
+        # Solo al editar: se borra desde el propio movimiento, como en las
+        # apps de gastos, en vez de seleccionar una fila y buscar el botón.
+        dbc.Button([html.I(className="fas fa-trash me-2"), "Eliminar"],
+                   id="btn-eliminar", color="danger", outline=True, n_clicks=0,
+                   className="w-100 mt-2", style={"display": "none"}),
     ], icono="fa-pen-to-square", id_="formulario")
 
 
@@ -740,102 +765,41 @@ def crear_vista_registrar(usuario: str = "") -> html.Div:
 
 # ── Movimientos ──────────────────────────────────────────────────────────────
 
-def crear_tabla_historial() -> html.Section:
-    return tarjeta("Historial", [
+def crear_vista_movimientos(usuario: str = "") -> html.Div:
+    """El ciclo día a día, o en calendario. Tocar un movimiento lo edita."""
+    return html.Div([
+        html.Div(id="resumen-tarjetas-inicio"),
+        crear_tarjeta_validacion(usuario),
+
+        navegador_ciclo("mov"),
+        html.Div(id="resumen-ciclo", className="resumen-ciclo"),
+        segmentado("mov-modo", [{"label": "Diario", "value": "diario"},
+                                {"label": "Calendario", "value": "calendario"}],
+                   "diario", "segmentado-modo"),
+
         dbc.Alert(id="alerta-tabla", is_open=False, dismissable=True, className="mb-3"),
-        dbc.Input(id="filtro-busqueda", type="search",
-                  placeholder="Buscar comercio, categoría, monto…",
-                  className="buscador"),
-        html.Div([
-            segmentado("filtro-tipo", [{"label": "Todo", "value": ""}] + TIPOS, ""),
-            segmentado("filtro-responsable",
-                       [{"label": "Ambos", "value": ""}] + RESPONSABLES, ""),
-        ], className="filtros"),
-        dash_table.DataTable(
-            id="tabla-transacciones",
-            columns=[
-                {"name": "ID",           "id": "ID_Tx"},
-                {"name": "Fecha",        "id": "Fecha"},
-                {"name": "Quién",        "id": "Responsable"},
-                {"name": "Tipo",         "id": "Tipo"},
-                {"name": "Categoría",    "id": "Categoria"},
-                {"name": "Subcategoría", "id": "Subcategoria"},
-                {"name": "Cuenta",       "id": "Cuenta_Origen"},
-                {"name": "Detalle",      "id": "Detalle"},
-                # numeric + format: si el monto se guarda como texto con
-                # separador de miles, la columna se ordena alfabéticamente
-                # ("9.00" quedaría por encima de "1,000.00").
-                {"name": "Monto",        "id": "Monto",
-                 "type": "numeric",
-                 "format": Format(group=Group.yes, precision=2, scheme=Scheme.fixed)},
-            ],
-            data=[],
-            page_size=15,
-            page_action="native",
-            sort_action="native",
-            filter_action="none",
-            row_selectable="single",
-            selected_rows=[],
-            # Los colores son variables del tema: la tabla cambia con él.
-            style_table={"overflowX": "auto"},
-            style_header={
-                "backgroundColor": "var(--jj-superficie-2)",
-                "color": "var(--jj-tenue)",
-                "fontWeight": "700",
-                "fontSize": "11px",
-                "textTransform": "uppercase",
-                "letterSpacing": "0.04em",
-                "border": "none",
-                "borderBottom": "1px solid var(--jj-borde)",
-            },
-            style_cell={
-                "fontSize": "13px",
-                "padding": "10px 8px",
-                "textAlign": "left",
-                "fontFamily": "var(--jj-fuente)",
-                "backgroundColor": "var(--jj-superficie)",
-                "color": "var(--jj-texto)",
-                "border": "none",
-                "borderBottom": "1px solid var(--jj-borde)",
-                "maxWidth": "220px",
-                "overflow": "hidden",
-                "textOverflow": "ellipsis",
-            },
-            style_cell_conditional=[
-                {"if": {"column_id": "Monto"}, "textAlign": "right",
-                 "fontWeight": "700"},
-            ],
-            style_data_conditional=[
-                {"if": {"filter_query": '{Tipo} = "Ingreso"', "column_id": "Monto"},
-                 "color": "var(--jj-ok)"},
-                {"if": {"filter_query": '{Tipo} = "Egreso"', "column_id": "Monto"},
-                 "color": "var(--jj-bad)"},
-                {"if": {"filter_query": '{Tipo} = "Transferencia"', "column_id": "Monto"},
-                 "color": "var(--jj-primario-texto)"},
-                {"if": {"state": "selected"},
-                 "backgroundColor": "var(--jj-seleccion)",
-                 "border": "none", "borderBottom": "1px solid var(--jj-borde)"},
-            ],
-            style_as_list_view=True,
-        ),
-        html.Div([
-            dbc.Button([html.I(className="fas fa-pen me-2"), "Editar"],
-                       id="btn-editar", color="secondary", n_clicks=0,
-                       disabled=True, className="flex-fill"),
-            dbc.Button([html.I(className="fas fa-trash me-2"), "Eliminar"],
-                       id="btn-eliminar", color="danger", outline=True,
-                       n_clicks=0, disabled=True, className="flex-fill"),
-        ], className="fila-botones mt-3"),
-        html.Small("Toca el círculo de una fila para editarla o eliminarla.",
-                   className="tenue d-block mt-2"),
-    ], icono="fa-receipt", id_="historial",
-        extra=html.Button([html.I(className="fas fa-rotate me-1"), "Actualizar"],
-                          id="btn-refresh", n_clicks=0, type="button",
-                          className="btn-chip"))
 
+        html.Div([
+            html.Details([
+                html.Summary([html.I(className="fas fa-magnifying-glass me-2"),
+                              "Buscar y filtrar"]),
+                dbc.Input(id="filtro-busqueda", type="search",
+                          placeholder="Comercio, categoría, monto… (en todos los ciclos)",
+                          className="buscador"),
+                html.Div([
+                    segmentado("filtro-tipo", [{"label": "Todo", "value": ""}] + TIPOS, ""),
+                    segmentado("filtro-responsable",
+                               [{"label": "Ambos", "value": ""}] + RESPONSABLES, ""),
+                ], className="filtros"),
+            ], className="buscar"),
+            html.Div(id="lista-movimientos"),
+        ], id="modo-diario"),
 
-def crear_vista_movimientos() -> html.Div:
-    return html.Div([crear_tabla_historial()], id="vista-movimientos", className="vista")
+        html.Div([
+            html.Div(id="calendario", className="calendario"),
+            html.Div(id="detalle-dia"),
+        ], id="modo-calendario", style={"display": "none"}),
+    ], id="vista-movimientos", className="vista")
 
 
 # ── Cuentas y tarjetas ───────────────────────────────────────────────────────
@@ -850,9 +814,13 @@ def _dia(id_, placeholder) -> dbc.Input:
                      step=1, placeholder=placeholder)
 
 
-def crear_gestion_cuentas() -> html.Section:
-    """Las cuatro operaciones sobre cuentas, plegadas para no abrumar."""
-    return tarjeta("Gestionar", dbc.Accordion([
+def crear_gestion_cuentas() -> dbc.Offcanvas:
+    """Las cuatro operaciones sobre cuentas, en una hoja que sube desde abajo.
+
+    Van aparte para que la pestaña Cuentas sea solo la lista, como en las
+    apps de gastos: lo que se hace una vez al mes no estorba lo de cada día.
+    """
+    return dbc.Offcanvas(dbc.Accordion([
         dbc.AccordionItem([
             dbc.Alert(id="alerta-tc", is_open=False, dismissable=True, className="mb-3"),
             campo("Tarjeta", dbc.Select(id="inp-tc-sel", options=[],
@@ -930,24 +898,36 @@ def crear_gestion_cuentas() -> html.Section:
                        n_clicks=0, className="w-100"),
         ], title="Quitar cuenta o tarjeta", item_id="acc-quitar"),
     ], start_collapsed=True, flush=True, className="acordeon"),
-        icono="fa-sliders")
+        id="hoja-gestion", title="Gestionar cuentas", placement="bottom",
+        is_open=False, className="hoja-gestion")
 
 
 def crear_vista_cuentas() -> html.Div:
+    """Activos, pasivos y total arriba; las cuentas agrupadas debajo."""
     return html.Div([
+        html.Div(id="hero-patrimonio", className="hero hero-cuentas"),
+        html.Div([
+            dbc.Button([html.I(className="fas fa-sliders me-2"), "Gestionar cuentas"],
+                       id="btn-abrir-gestion", color="primary", outline=True,
+                       n_clicks=0, className="w-100"),
+        ], className="mb-3"),
+        dbc.Row([
+            dbc.Col(html.Div(id="tabla-patrimonio"), xs=12, lg=6),
+            dbc.Col(html.Div(id="tabla-pasivos"), xs=12, lg=6),
+        ], className="g-3"),
         tarjeta("Tarjetas de crédito", html.Div(id="lista-tarjetas"),
                 icono="fa-credit-card"),
-        crear_gestion_cuentas(),
-        dbc.Row([
-            dbc.Col(tarjeta("Estado patrimonial", html.Div(id="tabla-patrimonio"),
-                            icono="fa-piggy-bank"), xs=12, lg=6),
-            dbc.Col(tarjeta("Deudas y pasivos", html.Div(id="tabla-pasivos"),
-                            icono="fa-file-invoice-dollar"), xs=12, lg=6),
-        ], className="g-3"),
     ], id="vista-cuentas", className="vista")
 
 
-# ── Plan (presupuesto) ───────────────────────────────────────────────────────
+def crear_hoja_cuenta() -> dbc.Offcanvas:
+    """Los movimientos de una cuenta: se abre al tocarla en la lista."""
+    return dbc.Offcanvas(html.Div(id="movs-cuenta"), id="hoja-cuenta",
+                         title="", placement="end", is_open=False,
+                         className="hoja-cuenta")
+
+
+# ── Más: presupuesto y ajustes ───────────────────────────────────────────────────────
 
 def crear_formulario_presupuesto() -> html.Section:
     return tarjeta("Ajustar presupuesto del ciclo", [
@@ -1101,7 +1081,7 @@ def crear_cambio_de_clave() -> html.Section:
     ], icono="fa-key")
 
 
-def crear_vista_plan() -> html.Div:
+def crear_vista_mas() -> html.Div:
     return html.Div([
         tarjeta([html.Span("Presupuesto vs. realidad "),
                  html.Span(id="periodo-semaforo", className="tenue")],
@@ -1110,7 +1090,7 @@ def crear_vista_plan() -> html.Div:
         crear_gestor_categorias(),
         crear_cambio_de_clave(),
         crear_apariencia(),
-    ], id="vista-plan", className="vista vista-estrecha")
+    ], id="vista-mas", className="vista vista-estrecha")
 
 
 def generar_filas_presupuesto(df_presupuesto: pd.DataFrame) -> list:
@@ -1176,6 +1156,16 @@ def servir_layout() -> html.Div:
         dcc.Store(id="store-categorias-version", data=0),
         dcc.Store(id="store-validaciones"),
         dcc.Store(id="store-cuenta-a-eliminar"),
+        # El ciclo que se mira en Movimientos y Estadísticas: 0 es el que está
+        # en curso, -1 el anterior. En memoria: al volver a entrar se abre el
+        # de hoy, que es el que casi siempre se quiere ver.
+        dcc.Store(id="store-ciclo", data=0),
+        # Las barras de Estadísticas: los seis ciclos que acaban en el elegido.
+        dcc.Store(id="store-rango-tendencia"),
+        dcc.Store(id="store-dia-calendario"),
+        # A qué vista saltar cuando un guardado o un borrado sale bien (lo
+        # recoge un callback de navegador que llama a assets/app.js).
+        html.Div(id="salto-vista", hidden=True),
         # El tema vive en el navegador (localStorage): se recuerda en la
         # próxima entrada sin guardar nada en la hoja.
         dcc.Store(id="store-tema", storage_type="local"),
@@ -1183,17 +1173,20 @@ def servir_layout() -> html.Div:
         crear_barra_superior(usuario),
 
         html.Main([
-            crear_vista_inicio(usuario),
-            crear_vista_movimientos(),
+            crear_vista_movimientos(usuario),
+            crear_vista_estadisticas(),
             crear_vista_registrar(usuario),
             crear_vista_cuentas(),
-            crear_vista_plan(),
+            crear_vista_mas(),
             html.Footer(f"{marca.ETIQUETA_PIE} · {datetime.now().year}",
                         className="pie"),
         ], className="contenido"),
 
+        crear_boton_nuevo(),
         crear_barra_pestanas(),
         crear_hoja_temas(),
+        crear_gestion_cuentas(),
+        crear_hoja_cuenta(),
         crear_hoja_categorias(),
         crear_hoja_clave(),
 
@@ -1235,10 +1228,9 @@ app.layout = servir_layout
     Output("store-presupuesto-crudo", "data"), # Enviamos la data cruda aquí
     Output("store-validaciones", "data"),
     Input("intervalo-refresh", "n_intervals"),
-    Input("btn-refresh", "n_clicks"),
     Input("btn-refresh-global", "n_clicks"),
 )
-def cargar_datos(n_intervals, n_hist, n_glob):
+def cargar_datos(n_intervals, n_glob):
     """Hace una ÚNICA llamada a la API y distribuye los datos en memoria."""
     try:
         logger.info("Solicitando datos maestros a Google Sheets...")
@@ -1483,32 +1475,73 @@ def alternar_campo_destino(tipo, categoria, origen, cuentas_data):
             return oculto, visible, _opciones_de(tarjetas), "¿Qué tarjeta estás pagando?"
 
     return oculto, visible, _opciones_de(cuentas), generico
-# ── Callback Filtro de Tiempo en Memoria ──────────────────────────────────────
-
-@app.callback(
-    Output("store-rango-fechas", "data"),
-    Input("filtro-periodo", "value"),
-    prevent_initial_call=False
-)
 def filtrar_fechas_locales(periodo):
+    """Rango de un período con nombre (ciclo, trimestre, año, todo), con la
+    misma forma que el del navegador de ciclos."""
     if not periodo: periodo = "mes_actual"
     inicio, fin = obtener_fechas_filtro(periodo)
     return {"inicio": inicio, "fin": fin, "periodo": periodo,
             "etiquetas": etiquetas_ciclos_rango(inicio, fin)}
 
+
+# ── Ciclo que se mira: ‹ nov 2026 › ──────────────────────────────────────────
+
+CICLOS_TENDENCIA = 6   # cuántos ciclos enseñan las barras de Estadísticas
+
+
+def rango_de_ciclo(desplazamiento) -> dict:
+    """El rango del ciclo `desplazamiento` posiciones antes o después del
+    actual, con la misma forma que usan los KPIs, los gráficos y el semáforo.
+    """
+    n = int(desplazamiento or 0)
+    ini = desplazar_ciclos(inicio_ciclo(), n)
+    return {"inicio": ini.isoformat(), "fin": fin_ciclo(ini).isoformat(),
+            "periodo": "mes_actual" if n == 0 else "ciclo",
+            "etiquetas": [f"{ini.month:02d}-{ini.year}"]}
+
+
+def rango_tendencia(desplazamiento) -> dict:
+    """Los CICLOS_TENDENCIA ciclos que terminan en el elegido."""
+    fin = date.fromisoformat(rango_de_ciclo(desplazamiento)["fin"])
+    ini = desplazar_ciclos(inicio_ciclo(fin), 1 - CICLOS_TENDENCIA)
+    return {"inicio": ini.isoformat(), "fin": fin.isoformat(), "periodo": "ciclo",
+            "etiquetas": etiquetas_ciclos_rango(ini.isoformat(), fin.isoformat())}
+
+
+def etiqueta_navegador(rango: dict) -> list:
+    ini = date.fromisoformat(rango["inicio"])
+    fin = date.fromisoformat(rango["fin"])
+    return [html.Strong(ciclo_es(ini).capitalize()),
+            html.Small(f"{ini.day} {MESES_ABREV[ini.month - 1]} – "
+                       f"{fin.day} {MESES_ABREV[fin.month - 1]}", className="tenue")]
+
+
 @app.callback(
-    Output("rango-activo", "children"),
-    Input("store-rango-fechas", "data"),
+    Output("store-ciclo", "data"),
+    Input("nav-ant-mov", "n_clicks"),
+    Input("nav-sig-mov", "n_clicks"),
+    Input("nav-ant-est", "n_clicks"),
+    Input("nav-sig-est", "n_clicks"),
+    State("store-ciclo", "data"),
+    prevent_initial_call=True,
 )
-def mostrar_rango_activo(rango):
-    """Muestra las fechas reales del período: el ciclo no es obvio de memoria."""
-    if not rango or not rango.get("inicio"):
-        return ""
-    if rango.get("periodo") == "todo":
-        return "Todas las transacciones registradas"
-    n = len(rango.get("etiquetas") or [])
-    sufijo = f"  ·  {n} ciclos" if n > 1 else ""
-    return f"Del {fecha_es(rango['inicio'])} al {fecha_es(rango['fin'])}{sufijo}"
+def mover_ciclo(_a, _b, _c, _d, actual):
+    disparo = callback_context.triggered_id or ""
+    paso = -1 if disparo.startswith("nav-ant") else 1
+    return int(actual or 0) + paso
+
+
+@app.callback(
+    Output("store-rango-fechas", "data"),
+    Output("store-rango-tendencia", "data"),
+    Output("nav-etq-mov", "children"),
+    Output("nav-etq-est", "children"),
+    Input("store-ciclo", "data"),
+)
+def fijar_ciclo(desplazamiento):
+    rango = rango_de_ciclo(desplazamiento)
+    etiqueta = etiqueta_navegador(rango)
+    return rango, rango_tendencia(desplazamiento), etiqueta, etiqueta
 
 
 # ── 5. Guardar transacción (Insertar o Actualizar) ────────────────────────────
@@ -1735,25 +1768,112 @@ def _aviso_factura(color, error=None, nombre=None, resumen=None,
     return dbc.Alert(cuerpo, color=color, dismissable=True, className="mb-3")
 
 
-# ── 6. Tabla de transacciones ─────────────────────────────────────────────────
+# ── 6. Movimientos: el ciclo día a día ───────────────────────────────────────
 
-@app.callback(
-    Output("tabla-transacciones", "data"),
-    Input("store-transacciones", "data"),
-    Input("filtro-tipo", "value"),
-    Input("filtro-responsable", "value"),
-    Input("filtro-busqueda", "value"),
-)
-def actualizar_tabla(txs, filtro_tipo, filtro_resp, busqueda):
-    if not txs:
-        return []
-    df = pd.DataFrame(txs)
+def _df_movimientos(txs) -> pd.DataFrame:
+    """Las transacciones del store, con el monto numérico y la fecha en ISO."""
+    df = pd.DataFrame(txs or [])
+    if df.empty or "Fecha" not in df.columns:
+        return pd.DataFrame(columns=COLS_MOVIMIENTO)
+    for c in COLS_MOVIMIENTO:
+        if c not in df.columns:
+            df[c] = ""
+    df["Fecha"] = df["Fecha"].astype(str).str[:10]
+    df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0.0)
+    return df
+
+
+COLS_MOVIMIENTO = ["ID_Tx", "Fecha", "Responsable", "Tipo", "Categoria",
+                   "Subcategoria", "Cuenta_Origen", "Detalle", "Monto"]
+
+
+def clase_movimiento(tx: dict, tipos: dict) -> str:
+    """'ingreso', 'gasto' o 'transferencia', según cuenta en el ciclo.
+
+    Un pago de tarjeta o de préstamo es una transferencia, pero sale del
+    ciclo igual que un gasto: el presupuesto, el pastel y los KPIs ya lo
+    cuentan así, y la lista no puede sumar otra cosa.
+    """
+    if tx.get("Tipo") == "Ingreso":
+        return "ingreso"
+    if tx.get("Tipo") == "Egreso" or (tipos and es_pago_de_deuda(tx, tipos)):
+        return "gasto"
+    return "transferencia"
+
+
+def totales_movimientos(filas: list, tipos: dict) -> tuple:
+    """(ingresos, gastos) de una lista de transacciones."""
+    ingresos = gastos = 0.0
+    for tx in filas:
+        clase = clase_movimiento(tx, tipos)
+        if clase == "ingreso":
+            ingresos += tx["Monto"]
+        elif clase == "gasto":
+            gastos += tx["Monto"]
+    return ingresos, gastos
+
+
+def _cifra(valor, clase) -> html.Span:
+    return html.Span(_rd(valor), className=f"cifra cifra-{clase}")
+
+
+def fila_movimiento(tx: dict, tipos: dict, lista: str) -> html.Button:
+    """Un movimiento: categoría, detalle y cuenta, y el monto a la derecha."""
+    clase = clase_movimiento(tx, tipos)
+    cuenta = str(tx.get("Cuenta_Origen") or "")
+    if tx.get("Tipo") == "Transferencia" and tx.get("Subcategoria"):
+        cuenta = f"{cuenta} → {tx['Subcategoria']}"
+    detalle = str(tx.get("Detalle") or "").strip()
+    sub = str(tx.get("Subcategoria") or "").strip()
+    if tx.get("Tipo") != "Transferencia" and sub:
+        detalle = f"{detalle} · {sub}" if detalle else sub
+    quien = str(tx.get("Responsable") or "")
+    return html.Button([
+        html.Span(tx.get("Categoria") or tx.get("Tipo") or "—", className="mov-categoria"),
+        html.Span([
+            html.Span(detalle or tx.get("Categoria") or "—", className="mov-detalle"),
+            html.Span(" · ".join(x for x in (cuenta, quien) if x), className="mov-cuenta"),
+        ], className="mov-centro"),
+        _cifra(tx["Monto"], clase),
+    ], id={"type": "mov", "lista": lista, "id": str(tx.get("ID_Tx", ""))},
+        type="button", n_clicks=0, className="mov", title="Toca para editar")
+
+
+def lista_por_dia(df: pd.DataFrame, tipos: dict, lista: str, vacio: str):
+    """Los movimientos agrupados por día, del más reciente al más antiguo."""
     if df.empty:
-        return []
+        return html.P(vacio, className="tenue vacio")
+    # Dentro de un día, lo último registrado arriba (orden inverso de la hoja).
+    df = df.iloc[::-1].sort_values("Fecha", ascending=False, kind="stable")
+    grupos = []
+    for fecha, grupo in df.groupby("Fecha", sort=False):
+        filas = grupo.to_dict("records")
+        ingresos, gastos = totales_movimientos(filas, tipos)
+        try:
+            d = date.fromisoformat(fecha)
+            dia, semana = str(d.day), DIAS_SEMANA[d.weekday()]
+            mes = f"{MESES_ABREV[d.month - 1]} {d.year}"
+        except ValueError:          # fecha ilegible tecleada en la hoja
+            dia, semana, mes = "?", "", fecha
+        grupos.append(html.Section([
+            html.Div([
+                html.Span(dia, className="dia-numero"),
+                html.Span(semana, className="dia-semana"),
+                html.Span(mes, className="dia-mes tenue"),
+                html.Span([_cifra(ingresos, "ingreso") if ingresos else None,
+                           _cifra(gastos, "gasto") if gastos else None],
+                          className="dia-totales"),
+            ], className="dia-cabecera"),
+            html.Div([fila_movimiento(tx, tipos, lista) for tx in filas],
+                     className="dia-filas"),
+        ], className="dia", id=f"dia-{lista}-{fecha}"))
+    return grupos
 
-    if filtro_tipo and "Tipo" in df.columns:
+
+def _filtrar(df, filtro_tipo, filtro_resp, busqueda):
+    if filtro_tipo:
         df = df[df["Tipo"] == filtro_tipo]
-    if filtro_resp and "Responsable" in df.columns:
+    if filtro_resp:
         df = df[df["Responsable"] == filtro_resp]
     if busqueda and busqueda.strip() and not df.empty:
         texto = busqueda.strip().lower()
@@ -1761,29 +1881,136 @@ def actualizar_tabla(txs, filtro_tipo, filtro_resp, busqueda):
             lambda col: col.str.lower().str.contains(texto, regex=False)
         ).any(axis=1)
         df = df[mask]
-
-    # El monto se deja numérico y la DataTable aplica el formato. Antes se
-    # convertía a texto aquí, lo que rompía el orden de la columna y obligaba
-    # a volver a parsearlo al editar.
-    if "Monto" in df.columns:
-        df["Monto"] = pd.to_numeric(df["Monto"], errors="coerce").fillna(0)
-
-    return df.to_dict("records")
+    return df
 
 
-# ── 7. Habilitar botones cuando hay fila seleccionada ────────────────────────
+def _del_ciclo(df, rango):
+    inicio, fin = rango_o_defecto(rango)
+    return df[(df["Fecha"] >= inicio) & (df["Fecha"] <= fin)]
+
 
 @app.callback(
-    Output("btn-editar", "disabled"),
-    Output("btn-eliminar", "disabled"),
-    Input("tabla-transacciones", "selected_rows"),
+    Output("lista-movimientos", "children"),
+    Output("resumen-ciclo", "children"),
+    Input("store-transacciones", "data"),
+    Input("store-rango-fechas", "data"),
+    Input("store-cuentas", "data"),
+    Input("filtro-tipo", "value"),
+    Input("filtro-responsable", "value"),
+    Input("filtro-busqueda", "value"),
 )
-def habilitar_botones(selected_rows):
-    habilitado = not (selected_rows and len(selected_rows) > 0)
-    return habilitado, habilitado
+def pintar_movimientos(txs, rango, cuentas_data, filtro_tipo, filtro_resp, busqueda):
+    """La lista del ciclo y, encima, lo que entró, lo que salió y el saldo.
+
+    Con algo escrito en el buscador se busca en todos los ciclos: lo que se
+    busca casi nunca es del ciclo que se está mirando.
+    """
+    df = _df_movimientos(txs)
+    tipos = mapa_tipos_cuenta(cuentas_data)
+    del_ciclo = _del_ciclo(df, rango)
+
+    ingresos, gastos = totales_movimientos(del_ciclo.to_dict("records"), tipos)
+    resumen = [
+        html.Div([html.Small("Ingresos"), _cifra(ingresos, "ingreso")], className="resumen-dato"),
+        html.Div([html.Small("Gastos"), _cifra(gastos, "gasto")], className="resumen-dato"),
+        html.Div([html.Small("Saldo"), html.Span(_rd_signo(ingresos - gastos), className="cifra")],
+                 className="resumen-dato"),
+    ]
+
+    buscando = bool(busqueda and busqueda.strip())
+    base = df if buscando else del_ciclo
+    filtrado = _filtrar(base, filtro_tipo, filtro_resp, busqueda)
+    vacio = ("Nada coincide con la búsqueda." if buscando or filtro_tipo or filtro_resp
+             else "No hay movimientos en este ciclo. Toca + para registrar uno.")
+    lista = lista_por_dia(filtrado, tipos, "dia", vacio)
+    if buscando:
+        lista = [html.P(f"{len(filtrado)} resultado(s) en todos los ciclos",
+                        className="tenue mb-2")] + (lista if isinstance(lista, list) else [lista])
+    return lista, resumen
 
 
-# ── 8. Editar fila seleccionada ───────────────────────────────────────────────
+@app.callback(
+    Output("modo-diario", "style"),
+    Output("modo-calendario", "style"),
+    Input("mov-modo", "value"),
+)
+def alternar_modo(modo):
+    oculto, visible = {"display": "none"}, {}
+    return (oculto, visible) if modo == "calendario" else (visible, oculto)
+
+
+@app.callback(
+    Output("calendario", "children"),
+    Input("store-transacciones", "data"),
+    Input("store-rango-fechas", "data"),
+    Input("store-cuentas", "data"),
+    Input("store-dia-calendario", "data"),
+)
+def pintar_calendario(txs, rango, cuentas_data, dia_elegido):
+    """Los días del ciclo en semanas de lunes a domingo, con lo de cada día."""
+    inicio, fin = (date.fromisoformat(f) for f in rango_o_defecto(rango))
+    df = _del_ciclo(_df_movimientos(txs), rango)
+    tipos = mapa_tipos_cuenta(cuentas_data)
+    por_dia = {f: totales_movimientos(g.to_dict("records"), tipos)
+               for f, g in df.groupby("Fecha")} if not df.empty else {}
+    hoy = date.today()
+
+    celdas = [html.Div(d, className="cal-semana") for d in DIAS_SEMANA]
+    celdas += [html.Div(className="cal-vacia")] * inicio.weekday()
+    d = inicio
+    while d <= fin:
+        iso = d.isoformat()
+        ingresos, gastos = por_dia.get(iso, (0.0, 0.0))
+        clases = ["cal-dia"]
+        if d == hoy:
+            clases.append("hoy")
+        if iso == dia_elegido:
+            clases.append("elegido")
+        if d.weekday() >= 5:
+            clases.append("finde")
+        celdas.append(html.Button([
+            html.Span(str(d.day), className="cal-numero"),
+            html.Span(_rd_corto_sin(ingresos), className="cifra-ingreso") if ingresos else None,
+            html.Span(_rd_corto_sin(gastos), className="cifra-gasto") if gastos else None,
+        ], id={"type": "cal-dia", "fecha": iso}, type="button", n_clicks=0,
+            className=" ".join(clases)))
+        d += timedelta(days=1)
+    return html.Div(celdas, className="cal-rejilla")
+
+
+def _rd_corto_sin(v) -> str:
+    """La cifra del calendario, sin moneda: en una celda no cabe."""
+    return _rd_corto(v).replace(f"{marca.MONEDA} ", "")
+
+
+@app.callback(
+    Output("store-dia-calendario", "data"),
+    Input({"type": "cal-dia", "fecha": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def elegir_dia(_clics):
+    # Al repintar el calendario cada celda vuelve con n_clicks=0: eso no es
+    # un toque y no puede cambiar el día elegido.
+    if not (callback_context.triggered and callback_context.triggered[0].get("value")):
+        return no_update
+    return callback_context.triggered_id["fecha"]
+
+
+@app.callback(
+    Output("detalle-dia", "children"),
+    Input("store-dia-calendario", "data"),
+    Input("store-transacciones", "data"),
+    Input("store-cuentas", "data"),
+)
+def detalle_dia(fecha, txs, cuentas_data):
+    if not fecha:
+        return html.P("Toca un día para ver sus movimientos.", className="tenue vacio")
+    df = _df_movimientos(txs)
+    return lista_por_dia(df[df["Fecha"] == fecha], mapa_tipos_cuenta(cuentas_data),
+                         "cal", f"El {fecha_es(fecha)} no hay movimientos.")
+
+
+# ── 7. Editar: tocar un movimiento lo abre en el formulario ──────────────────
 
 @app.callback(
     Output("inp-fecha", "value"),
@@ -1802,20 +2029,22 @@ def habilitar_botones(selected_rows):
     # La categoría viaja por un store para que `actualizar_categorias` la
     # respete después de recalcular la lista según el Tipo.
     Output("store-categoria-edicion", "data"),
-    Input("btn-editar", "n_clicks"),
-    State("tabla-transacciones", "selected_rows"),
-    State("tabla-transacciones", "data"),
+    Output("hoja-cuenta", "is_open", allow_duplicate=True),
+    Input({"type": "mov", "lista": ALL, "id": ALL}, "n_clicks"),
+    State("store-transacciones", "data"),
     prevent_initial_call=True,
 )
-def cargar_edicion(n_clicks, selected_rows, data):
-    sin_cambios = (no_update,) * 11
-    if not n_clicks or not selected_rows or not data:
+def cargar_edicion(_clics, txs):
+    sin_cambios = (no_update,) * 12
+    disparo = callback_context.triggered_id
+    # Una lista recién pintada trae n_clicks=0 en cada fila: no es un toque.
+    clics = (callback_context.triggered or [{}])[0].get("value")
+    if not disparo or not clics:
         return sin_cambios
 
-    idx = selected_rows[0]
-    if idx >= len(data):   # la tabla pudo refrescarse tras seleccionar la fila
+    fila = next((t for t in txs or [] if str(t.get("ID_Tx", "")) == disparo["id"]), None)
+    if fila is None:   # la lista pudo refrescarse entre medias
         return sin_cambios
-    fila = data[idx]
 
     try:
         monto_val = float(str(fila.get("Monto", 0)).replace(",", ""))
@@ -1823,7 +2052,7 @@ def cargar_edicion(n_clicks, selected_rows, data):
         monto_val = 0
 
     return (
-        fila.get("Fecha", ""),
+        str(fila.get("Fecha", ""))[:10],
         fila.get("Responsable", ""),
         fila.get("Tipo", ""),
         fila.get("Cuenta_Origen", ""),
@@ -1834,54 +2063,83 @@ def cargar_edicion(n_clicks, selected_rows, data):
         fila.get("ID_Tx", ""),
         BTN_ACTUALIZAR_TXT,
         # n_clicks hace que el dato cambie aunque se edite dos veces la misma fila.
-        {"categoria": fila.get("Categoria", ""), "n": n_clicks},
+        {"categoria": fila.get("Categoria", ""), "n": clics},
+        False,
     )
 
 
-# ── 9. Modal de eliminación ───────────────────────────────────────────────────
+@app.callback(
+    Output("titulo-formulario", "children"),
+    Output("btn-eliminar", "style"),
+    Input("store-id-edicion", "data"),
+)
+def modo_formulario(id_edicion):
+    if id_edicion:
+        return f"Editar transacción {id_edicion}", {}
+    return "Nueva transacción", {"display": "none"}
 
-# El aviso de resultado se emite aquí mismo. Antes lo hacía un callback
-# aparte que anunciaba "eliminada" por el simple hecho de pulsar Confirmar,
-# aunque el borrado en Google Sheets hubiese fallado. Además se refrescan los
-# datos: la fila borrada seguía a la vista hasta el refresco automático.
+
+@app.callback(
+    Output("store-id-edicion", "data", allow_duplicate=True),
+    Output("btn-guardar", "children", allow_duplicate=True),
+    Output("inp-subcategoria", "value", allow_duplicate=True),
+    Output("inp-destino", "value", allow_duplicate=True),
+    Output("inp-detalle", "value", allow_duplicate=True),
+    Output("inp-monto", "value", allow_duplicate=True),
+    Output("inp-fecha", "value", allow_duplicate=True),
+    Output("alerta-formulario", "is_open", allow_duplicate=True),
+    Input("btn-nuevo", "n_clicks"),
+    State("store-id-edicion", "data"),
+    prevent_initial_call=True,
+)
+def formulario_nuevo(_n, id_edicion):
+    """El «+» siempre abre el formulario en blanco.
+
+    Sin esto, tocar un movimiento, volver y pulsar «+» dejaba el formulario
+    en modo edición, y el siguiente «Guardar» sobrescribía aquel movimiento.
+    Si no se estaba editando, se respeta lo que hubiera a medio escribir.
+    """
+    if not id_edicion:
+        return (no_update,) * 7 + (False,)
+    return (None, BTN_GUARDAR_TXT, "", None, "", None,
+            date.today().isoformat(), False)
+
+
+# ── 8. Eliminar desde el formulario ───────────────────────────────────────────
+
+# El aviso de resultado se emite aquí mismo, y solo si el borrado salió bien:
+# antes un callback aparte anunciaba "eliminada" por el simple hecho de pulsar
+# Confirmar. Además se refrescan los datos, para que la fila desaparezca ya.
 @app.callback(
     Output("modal-eliminar", "is_open"),
     Output("store-id-a-eliminar", "data"),
     Output("alerta-tabla", "children"),
     Output("alerta-tabla", "is_open"),
     Output("alerta-tabla", "color"),
-    Output("tabla-transacciones", "selected_rows"),
+    Output("store-id-edicion", "data", allow_duplicate=True),
+    Output("btn-guardar", "children", allow_duplicate=True),
     Output("intervalo-refresh", "n_intervals", allow_duplicate=True),
     Input("btn-eliminar", "n_clicks"),
     Input("btn-cancelar-eliminar", "n_clicks"),
     Input("btn-confirmar-eliminar", "n_clicks"),
-    State("tabla-transacciones", "selected_rows"),
-    State("tabla-transacciones", "data"),
+    State("store-id-edicion", "data"),
     State("store-id-a-eliminar", "data"),
     State("intervalo-refresh", "n_intervals"),
     prevent_initial_call=True,
 )
-def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, selected_rows, data,
+def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, id_edicion,
                            id_a_eliminar, n_intervals):
-    cerrar = (False, None) + (no_update,) * 5
-    ctx = callback_context
-    if not ctx.triggered:
+    cerrar = (False, None) + (no_update,) * 6
+    disparo = callback_context.triggered_id
+    if not disparo:
         return cerrar
 
-    triggered = ctx.triggered[0]["prop_id"]
-
-    if "btn-eliminar" in triggered:
-        if selected_rows and data and selected_rows[0] < len(data):
-            fila = data[selected_rows[0]]
-            return (True, fila.get("ID_Tx")) + (no_update,) * 5
+    if disparo == "btn-eliminar":
+        if id_edicion:
+            return (True, id_edicion) + (no_update,) * 6
         return cerrar
 
-    if "btn-cancelar-eliminar" in triggered:
-        return (False, None, no_update, False, no_update, no_update, no_update)
-
-    if "btn-confirmar-eliminar" in triggered:
-        if not id_a_eliminar:
-            return cerrar
+    if disparo == "btn-confirmar-eliminar" and id_a_eliminar:
         try:
             exito = db.eliminar_transaccion(id_a_eliminar)
         except Exception:
@@ -1890,12 +2148,32 @@ def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, selected_rows, data,
 
         if exito:
             return (False, None, f"✅ Transacción {id_a_eliminar} eliminada.",
-                    True, "success", [], (n_intervals or 0) + 1)
+                    True, "success", None, BTN_GUARDAR_TXT, (n_intervals or 0) + 1)
         return (False, None,
                 f"❌ No se pudo eliminar la transacción {id_a_eliminar}.",
-                True, "danger", no_update, no_update)
+                True, "danger", no_update, no_update, no_update)
 
     return cerrar
+
+
+# Tras guardar o eliminar con éxito se vuelve a la lista, como en las apps de
+# gastos: el movimiento nuevo (o el hueco del borrado) ya se ve ahí. Si algo
+# falla, se queda en el formulario con el aviso a la vista.
+app.clientside_callback(
+    """
+    function (color_form, color_lista) {
+        var ctx = dash_clientside.callback_context;
+        var disparo = ((ctx.triggered || [])[0] || {}).prop_id || "";
+        var ok = disparo.indexOf("alerta-formulario") === 0 ? color_form : color_lista;
+        if (ok === "success" && window.jjIr) { window.jjIr("movimientos"); }
+        return dash_clientside.no_update;
+    }
+    """,
+    Output("salto-vista", "children"),
+    Input("alerta-formulario", "color"),
+    Input("alerta-tabla", "color"),
+    prevent_initial_call=True,
+)
 
 
 # ── 11. Gráfico Ingresos vs. Egresos ─────────────────────────────────────────
@@ -1903,7 +2181,8 @@ def manejar_modal_eliminar(n_elim, n_cancel, n_confirm, selected_rows, data,
 @app.callback(
     Output("grafico-ing-vs-egr", "figure"),
     Input("store-transacciones", "data"),
-    Input("store-rango-fechas", "data"),
+    # Las barras comparan ciclos: miran los seis que acaban en el elegido.
+    Input("store-rango-tendencia", "data"),
     Input("store-cuentas", "data"),
     Input("store-tema", "data"),
 )
@@ -1972,7 +2251,34 @@ def actualizar_grafico_mensual(txs, rango, cuentas_data=None, tema=None):
         return fig
 
 
-# ── 12. Gráfico Donut ─────────────────────────────────────────────────────────
+# ── 12. Estadísticas: el pastel y sus categorías ─────────────────────────────
+
+def montos_por_categoria(txs, rango, cuentas_data=None, tipo="Egreso") -> pd.DataFrame:
+    """Categoria → Monto del período, de mayor a menor.
+
+    En los gastos van también los pagos de deuda (transferencias a tarjetas o
+    préstamos), en la categoría que usa el semáforo: son gasto del ciclo.
+    """
+    df = df_tx_periodo(txs, rango)
+    if df.empty or not {"Tipo", "Monto", "Categoria"}.issubset(df.columns):
+        return pd.DataFrame(columns=["Categoria", "Monto"])
+    por_cat = (df[df["Tipo"] == tipo]
+               .groupby("Categoria")["Monto"].sum().reset_index())
+    if tipo == "Egreso":
+        pagos = pagos_a_deudas(df, cuentas_data)
+        if pagos > 0:
+            fila = pd.DataFrame([{"Categoria": CATEGORIA_DEUDAS, "Monto": pagos}])
+            por_cat = (pd.concat([por_cat, fila], ignore_index=True)
+                       .groupby("Categoria", as_index=False)["Monto"].sum())
+    por_cat = por_cat[por_cat["Monto"] > 0]
+    return por_cat.sort_values("Monto", ascending=False, kind="stable").reset_index(drop=True)
+
+
+def _color_serie(paleta, i) -> str:
+    # La serie se repite en ciclo: con más categorías que colores, Plotly
+    # pintaría las sobrantes con su paleta por defecto, ajena al tema.
+    return paleta["serie"][i % len(paleta["serie"])]
+
 
 @app.callback(
     Output("grafico-donut", "figure"),
@@ -1980,63 +2286,77 @@ def actualizar_grafico_mensual(txs, rango, cuentas_data=None, tema=None):
     Input("store-rango-fechas", "data"),
     Input("store-cuentas", "data"),
     Input("store-tema", "data"),
+    Input("stats-tipo", "value"),
 )
-def actualizar_donut(txs, rango, cuentas_data=None, tema=None):
+def actualizar_donut(txs, rango, cuentas_data=None, tema=None, tipo="Egreso"):
+    tipo = tipo or "Egreso"
     paleta = tema_de(tema)
+    nombre = "gastos" if tipo == "Egreso" else "ingresos"
     fig = go.Figure()
-    fig.update_layout(_layout_base("Sin egresos en el período seleccionado", tema))
-
-    if not txs:
-        return fig
+    fig.update_layout(_layout_base(f"Sin {nombre} en este ciclo", tema))
 
     try:
-        # Antes estaba fijo al mes en curso e ignoraba el filtro del dashboard.
-        df = df_tx_periodo(txs, rango)
-        if df.empty or not {"Tipo", "Monto", "Categoria"}.issubset(df.columns):
+        por_cat = montos_por_categoria(txs, rango, cuentas_data, tipo)
+        if por_cat.empty:
             return fig
 
-        df_mes = (df[df["Tipo"] == "Egreso"]
-                  .groupby("Categoria")["Monto"].sum().reset_index())
-
-        # Los pagos de deuda (transferencias a tarjetas o préstamos) son gasto
-        # del período: van en la misma categoría que usa el semáforo.
-        pagos = pagos_a_deudas(df, cuentas_data)
-        if pagos > 0:
-            fila = pd.DataFrame([{"Categoria": CATEGORIA_DEUDAS, "Monto": pagos}])
-            df_mes = (pd.concat([df_mes, fila], ignore_index=True)
-                      .groupby("Categoria", as_index=False)["Monto"].sum())
-
-        if df_mes.empty:
-            return fig
-
+        # Ya vienen ordenadas: sort=False para que el color i de la lista de
+        # abajo sea el mismo que el de su porción.
         fig = go.Figure(go.Pie(
-            labels=df_mes["Categoria"],
-            values=df_mes["Monto"],
+            labels=por_cat["Categoria"],
+            values=por_cat["Monto"],
             hole=0.55,
-            # La serie se repite en ciclo: con más categorías que colores,
-            # Plotly pintaría las sobrantes con su paleta por defecto, ajena
-            # al tema.
-            marker=dict(colors=[paleta["serie"][i % len(paleta["serie"])]
-                                for i in range(len(df_mes))]),
+            sort=False,
+            direction="clockwise",
+            marker=dict(colors=[_color_serie(paleta, i) for i in range(len(por_cat))]),
             textinfo="percent",
-            sort=True,
             hovertemplate=("<b>%{label}</b><br>" + marca.MONEDA +
                            " %{value:,.2f}<br>%{percent}<extra></extra>"),
         ))
         fig.update_layout(
             **_layout_base(tema=tema),
             annotations=[dict(
-                text=f"<b>{etiqueta_periodo_corta(rango)}</b>",
+                text=(f"<b>{_rd_corto(por_cat['Monto'].sum())}</b><br>"
+                      f"<span style='font-size:11px'>{etiqueta_periodo_corta(rango)}</span>"),
                 x=0.5, y=0.5, font_size=14,
                 showarrow=False, font_color=paleta["texto"]
             )],
-            showlegend=True,
-            legend=dict(orientation="h", yanchor="bottom", y=-0.3),
+            showlegend=False,
         )
         return fig
     except Exception as e:
         logger.error(f"Error en donut: {e}")
         return fig
+
+
+@app.callback(
+    Output("lista-stats", "children"),
+    Output("titulo-donut", "children"),
+    Input("store-transacciones", "data"),
+    Input("store-rango-fechas", "data"),
+    Input("store-cuentas", "data"),
+    Input("store-tema", "data"),
+    Input("stats-tipo", "value"),
+)
+def actualizar_lista_stats(txs, rango, cuentas_data, tema, tipo):
+    """Las categorías del pastel, con su %, su monto y su color."""
+    tipo = tipo or "Egreso"
+    titulo = "Gastos por categoría" if tipo == "Egreso" else "Ingresos por categoría"
+    paleta = tema_de(tema)
+    por_cat = montos_por_categoria(txs, rango, cuentas_data, tipo)
+    if por_cat.empty:
+        return None, titulo
+    total = por_cat["Monto"].sum()
+    filas = []
+    for i, fila in por_cat.iterrows():
+        pct = fila["Monto"] / total * 100
+        filas.append(html.Div([
+            html.Span(f"{pct:.0f}%", className="stats-pct",
+                      style={"--stats-color": _color_serie(paleta, i)}),
+            html.Span(fila["Categoria"], className="stats-nombre"),
+            html.Span(_rd(fila["Monto"]), className="stats-monto"),
+        ], className="stats-fila"))
+    return filas, titulo
 
 
 # ── 13. Tabla de presupuesto (Semáforo) ───────────────────────────────────────
@@ -2254,7 +2574,9 @@ def registrar_validacion(n_ok, n_faltan, responsable, n_intervals):
 )
 def actualizar_titulos_periodo(rango):
     texto = f"· {etiqueta_periodo(rango)}"
-    return texto, texto, texto
+    # Las barras no miran un ciclo sino los seis que acaban en él.
+    hasta = ciclo_es(inicio_ciclo(rango_o_defecto(rango)[0]))
+    return f"· {CICLOS_TENDENCIA} ciclos hasta {hasta}", texto, texto
 
 
 # ── 14. Tabla patrimonial ─────────────────────────────────────────────────────
@@ -2262,7 +2584,7 @@ def actualizar_titulos_periodo(rango):
 def totales_patrimonio(balances) -> tuple:
     """
     (total activos, total deudas). Una sola definición para la tabla de
-    Estado patrimonial y para la cifra grande de Inicio: si cada una sumara
+    Estado patrimonial y para la cifra grande de Cuentas: si cada una sumara
     por su cuenta, acabarían enseñando patrimonios distintos.
     """
     activos = deudas = 0.0
@@ -2303,6 +2625,49 @@ def avisar_ignoradas(ignoradas):
     ], color="warning", className="py-2")
 
 
+# Cómo se agrupan las cuentas en la pestaña Cuentas, y en qué orden.
+GRUPOS_CUENTA = {
+    "Cuenta de Ahorro":   "Cuentas",
+    "Fondo Inversión":    "Inversión",
+    "Tarjeta de Crédito": "Tarjetas de crédito",
+    "Préstamo":           "Préstamos",
+}
+
+
+def _lista_cuentas(filas, pie) -> html.Div:
+    """Cuentas agrupadas por tipo: cabecera con el total del grupo y una fila
+    por cuenta, que al tocarla abre sus movimientos."""
+    grupos = {}
+    for nombre, tipo, monto, color in filas:
+        grupos.setdefault(GRUPOS_CUENTA.get(tipo, tipo or "Otras"), []).append(
+            (nombre, monto, color))
+    orden = list(dict.fromkeys(GRUPOS_CUENTA.values()))
+    bloques = []
+    for grupo in sorted(grupos, key=lambda g: (orden.index(g) if g in orden else 99, g)):
+        cuentas = grupos[grupo]
+        bloques.append(html.Div([
+            html.Div([html.Span(grupo),
+                      html.Span(_rd(sum(m for _, m, _ in cuentas)))],
+                     className="grupo-cabecera"),
+            html.Div([
+                html.Button([html.Span(nombre, className="cuenta-nombre"),
+                             html.Span(_rd(monto), className="cuenta-monto",
+                                       style={"color": color}),
+                             html.I(className="fas fa-chevron-right cuenta-flecha")],
+                            id={"type": "cuenta-ver", "nombre": nombre},
+                            type="button", n_clicks=0, className="cuenta-fila")
+                for nombre, monto, color in cuentas
+            ]),
+        ], className="grupo-cuentas"))
+    bloques.append(html.Div(pie, className="cuentas-pie"))
+    return html.Div(bloques, className="lista-cuentas")
+
+
+def _fila_pie(texto, valor_txt, color=None, fuerte=False) -> html.Div:
+    return html.Div([html.Span(texto), html.Span(valor_txt, style={"color": color} if color else None)],
+                    className="pie-fila" + (" fuerte" if fuerte else ""))
+
+
 @app.callback(
     Output("tabla-patrimonio", "children"),
     Output("tabla-pasivos", "children"),
@@ -2312,73 +2677,92 @@ def actualizar_patrimonio(balances):
     if not balances or "balances" not in balances:
         return dbc.Alert("Sin datos", color="secondary"), dbc.Alert("Sin datos", color="secondary")
 
-    activos  = []
-    pasivos  = []
+    activos, pasivos = [], []
     total_activos, total_deudas = totales_patrimonio(balances)
 
     for nombre, info in balances["balances"].items():
-        tipo    = info.get("tipo", "")
-        balance = info.get("balance", 0)
-
+        tipo = info.get("tipo", "")
         if tipo in TIPOS_PASIVO:
             # La misma definición que usan los KPIs de deuda, no una copia:
             # calcularla aquí por segunda vez es justo lo que hacía que esta
-            # tabla y el KPI enseñaran números distintos.
+            # lista y el KPI enseñaran números distintos.
             monto = deuda_de(info)
             # En un pasivo el verde es deber cero, no un saldo positivo.
             color = COLORES["verde"] if monto < 0.005 else COLORES["rojo"]
-            destino = pasivos
+            pasivos.append((nombre, tipo, monto, color))
         else:
-            monto   = abs(balance)
-            color   = COLORES["verde"] if balance >= 0 else COLORES["rojo"]
-            destino = activos
-
-        destino.append(html.Tr([
-            html.Td(nombre, className="fw-semibold"),
-            html.Td(tipo, className="text-muted small"),
-            html.Td(marca.moneda(monto), style={"color": color}),
-        ]))
-
-    def make_table(rows, empty_msg, titulo_monto="Balance"):
-        if not rows:
-            return dbc.Alert(empty_msg, color="info")
-        return dbc.Table(
-            [
-                html.Thead(html.Tr([html.Th("Cuenta"), html.Th("Tipo"), html.Th(titulo_monto)])),
-                html.Tbody(rows),
-            ],
-            responsive=True, striped=True, size="sm",
-        )
-
-    def fila_total(texto, valor, fuerte=False):
-        color = COLORES["verde"] if valor >= 0 else COLORES["rojo"]
-        return html.Tr([
-            html.Td(texto, colSpan=2, className="fw-bold"),
-            html.Td(_rd_signo(valor),
-                    className="fw-bold", style={"color": color}),
-        ], className="table-light" if fuerte else "")
+            balance = float(info.get("balance", 0) or 0)
+            color = "var(--jj-ingreso)" if balance >= 0 else COLORES["rojo"]
+            activos.append((nombre, tipo, balance, color))
 
     neto = total_activos - total_deudas
     if activos:
-        activos.append(fila_total("Total activos", total_activos))
-        activos.append(fila_total("Menos deudas", -total_deudas))
-        activos.append(fila_total("Patrimonio neto", neto, fuerte=True))
+        lista_activos = _lista_cuentas(activos, [
+            _fila_pie("Total activos", _rd_signo(total_activos)),
+            _fila_pie("Menos deudas", _rd_signo(-total_deudas)),
+            _fila_pie("Patrimonio neto", _rd_signo(neto),
+                      COLORES["verde"] if neto >= 0 else COLORES["rojo"], fuerte=True),
+        ])
+    else:
+        lista_activos = dbc.Alert("No hay activos registrados.", color="info")
+
     if pasivos:
-        # Una deuda es lo que se debe: siempre se enseña en rojo, aunque sea
-        # un total, salvo que sea cero.
-        pasivos.append(html.Tr([
-            html.Td("Total deudas", colSpan=2, className="fw-bold"),
-            html.Td(marca.moneda(total_deudas), className="fw-bold",
-                    style={"color": COLORES["verde"] if total_deudas < 0.005
-                           else COLORES["rojo"]}),
-        ]))
+        # Una deuda es lo que se debe: siempre en rojo, aunque sea un total,
+        # salvo que sea cero.
+        lista_pasivos = _lista_cuentas(pasivos, [
+            _fila_pie("Total deudas", marca.moneda(total_deudas),
+                      COLORES["verde"] if total_deudas < 0.005 else COLORES["rojo"],
+                      fuerte=True),
+        ])
+    else:
+        lista_pasivos = dbc.Alert("No hay pasivos registrados. ¡Excelente! 🎉", color="info")
 
     return (
-        html.Div([avisar_ignoradas(balances.get("tx_ignoradas")),
-                  make_table(activos, "No hay activos registrados.")]),
-        make_table(pasivos, "No hay pasivos registrados. ¡Excelente! 🎉", "Deuda"),
+        html.Div([avisar_ignoradas(balances.get("tx_ignoradas")), lista_activos]),
+        lista_pasivos,
     )
 
+
+@app.callback(
+    Output("hoja-cuenta", "is_open"),
+    Output("hoja-cuenta", "title"),
+    Output("movs-cuenta", "children"),
+    Input({"type": "cuenta-ver", "nombre": ALL}, "n_clicks"),
+    State("store-transacciones", "data"),
+    State("store-cuentas", "data"),
+    State("store-balances", "data"),
+    prevent_initial_call=True,
+)
+def ver_cuenta(_clics, txs, cuentas_data, balances):
+    """Los movimientos de una cuenta: lo que sale de ella y lo que le entra."""
+    disparo = callback_context.triggered_id
+    if not disparo or not (callback_context.triggered or [{}])[0].get("value"):
+        return no_update, no_update, no_update
+    nombre = disparo["nombre"]
+    info = ((balances or {}).get("balances") or {}).get(nombre, {})
+    es_pasivo = info.get("tipo") in TIPOS_PASIVO
+    saldo = deuda_de(info) if es_pasivo else float(info.get("balance", 0) or 0)
+
+    df = _df_movimientos(txs)
+    suyos = df[(df["Cuenta_Origen"].astype(str).str.strip() == nombre) |
+               ((df["Tipo"] == "Transferencia") &
+                (df["Subcategoria"].astype(str).str.strip() == nombre))]
+    cabecera = html.Div([
+        html.Small("Deuda" if es_pasivo else "Saldo", className="tenue"),
+        html.Div(_rd_signo(saldo), className="hoja-cuenta-saldo"),
+        html.Small(f"{len(suyos)} movimiento(s)", className="tenue"),
+    ], className="hoja-cuenta-cabecera")
+    lista = lista_por_dia(suyos, mapa_tipos_cuenta(cuentas_data), "cuenta",
+                          "Esta cuenta aún no tiene movimientos.")
+    return True, nombre, [cabecera, html.Div(lista)]
+
+
+app.clientside_callback(
+    """function (a) { return true; }""",
+    Output("hoja-gestion", "is_open"),
+    Input("btn-abrir-gestion", "n_clicks"),
+    prevent_initial_call=True,
+)
 
 
 @app.callback(
@@ -2407,7 +2791,7 @@ def guardar_presupuesto(n_clicks, cat, monto, porc, n_intervals):
                       f"{marca.moneda(monto)} (Tope: {porc}%)."), "success", n_intervals + 1
     
     return True, "Error al guardar el presupuesto en la base de datos.", "danger", no_update
-# ── 15. Inicio: la cifra grande ───────────────────────────────────────────────
+# ── 15. Cuentas: la cifra grande ──────────────────────────────────────────────
 
 def _rd(v) -> str:
     return marca.moneda(v)
@@ -2436,26 +2820,23 @@ def _rd_signo(v) -> str:
     Input("store-balances", "data"),
 )
 def actualizar_hero(balances):
-    """Patrimonio neto arriba del todo, con lo que lo compone debajo."""
-    balances = balances or {}
-    activos, deudas = totales_patrimonio(balances)
+    """Activos, pasivos y lo que queda: la cabecera de Cuentas."""
+    activos, deudas = totales_patrimonio(balances or {})
     neto = activos - deudas
 
-    def dato(etiqueta, valor, icono):
+    def dato(etiqueta, valor, clase):
         return html.Div([
-            html.Span([html.I(className=f"fas {icono} me-1"), etiqueta],
-                      className="hero-dato-etiqueta"),
-            html.Strong(_rd_corto(valor), className="hero-dato-valor",
-                        title=_rd(valor)),
+            html.Span(etiqueta, className="hero-dato-etiqueta"),
+            html.Strong(_rd_corto(valor) if clase != "neto" else _rd_signo(valor),
+                        className=f"hero-dato-valor hero-{clase}", title=_rd(valor)),
         ], className="hero-dato")
 
     return [
         html.Div("Patrimonio neto", className="hero-etiqueta"),
         html.Div(_rd_signo(neto), className="hero-valor"),
         html.Div([
-            dato("Disponible", balances.get("disponible", 0), "fa-wallet"),
-            dato("Ahorro", balances.get("total_ahorro", 0), "fa-piggy-bank"),
-            dato("Deudas", deudas, "fa-credit-card"),
+            dato("Activos", activos, "activos"),
+            dato("Pasivos", deudas, "pasivos"),
         ], className="hero-datos"),
     ]
 
@@ -2548,7 +2929,7 @@ def actualizar_tarjetas(balances, txs):
                        className="tenue mb-0")
         return vacio, None
 
-    # Inicio solo enseña lo que pide acción, de lo más urgente a lo menos.
+    # Movimientos solo enseña lo que pide acción, de lo más urgente a lo menos.
     orden = ["vencida", "pendiente", "corta_pronto"]
     urgentes = sorted((e for e in estados if e["estado"] in orden),
                       key=lambda e: orden.index(e["estado"]))

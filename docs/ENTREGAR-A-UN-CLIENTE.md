@@ -89,7 +89,7 @@ Mándales esto tal cual por WhatsApp. Son siete preguntas.
 >    Ahorros, Extras, Higiene Personal.
 
 La séptima importa menos que antes, porque **las categorías se editan desde la
-app** (Plan → Categorías): la ficha solo decide con cuáles arrancan. Aun así
+app** (Más → Categorías): la ficha solo decide con cuáles arrancan. Aun así
 conviene preguntar, porque las de defecto incluyen `Diezmo`, que no todo el
 mundo usa, y a un negocio le hacen falta otras.
 
@@ -192,7 +192,7 @@ El `ENTREGA.md` ya trae el texto. Lo esencial:
   clave que está en el fichero.
 - Comprueba delante de ellos que entran al primer intento. El `ENTREGA.md`
   trae el código que era válido al generarse para que puedas cotejar.
-- **Diles que la cambien al entrar.** En Plan → Tu contraseña. La de la
+- **Diles que la cambien al entrar.** En Más → Tu contraseña. La de la
   entrega la conoces tú; la que elijan ellos, no. Eso es lo que convierte
   la contraseña de instalación en una contraseña de verdad.
 - **Borra `ENTREGA.md`.** Es el único sitio donde las contraseñas existen en
@@ -259,7 +259,7 @@ que sus datos están en su Drive.
 Dilo antes de que lo descubran:
 
 - **No pueden añadir usuarios** ellos mismos: las claves son variables de
-  entorno. La suya propia sí la pueden cambiar (Plan → Tu contraseña), y
+  entorno. La suya propia sí la pueden cambiar (Más → Tu contraseña), y
   las categorías también.
 - **Si olvidan la contraseña, no hay «recuperarla».** No hay correo de
   recuperación: tienes que regenerársela tú y redesplegar. Díselo, y diles

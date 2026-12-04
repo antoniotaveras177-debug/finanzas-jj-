@@ -378,7 +378,7 @@ def test_la_tabla_de_pasivos_enseña_la_deuda_deducida(llamar):
     assert "RD$ 0.00" not in pasivos, "la Banreservas no debe cero"
 
 
-def test_la_tabla_de_pasivos_llama_deuda_a_su_columna(llamar):
+def test_la_lista_de_pasivos_habla_de_deuda(llamar):
     # "Balance" invitaba a leer el número como un saldo a favor.
     b = balances_de(*cartera_real())
 
@@ -387,9 +387,9 @@ def test_la_tabla_de_pasivos_llama_deuda_a_su_columna(llamar):
         [("store-balances", "data", b)],
     )
 
-    # Las comillas dejan fuera cualquier "Deuda…" que sea parte de otro texto.
-    assert '"Deuda"' in json.dumps(r["tabla-pasivos"]["children"], ensure_ascii=False)
-    assert '"Balance"' in json.dumps(r["tabla-patrimonio"]["children"])
+    pasivos = json.dumps(r["tabla-pasivos"]["children"], ensure_ascii=False)
+    assert '"Total deudas"' in pasivos and '"Tarjetas de crédito"' in pasivos
+    assert "Balance" not in pasivos
 
 
 def test_una_tarjeta_sin_tope_sigue_saliendo_en_la_tabla(llamar):

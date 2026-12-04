@@ -118,31 +118,31 @@ def test_una_categoria_antigua_fuera_de_lista_se_conserva(llamar):
 SALIDAS_BORRAR = [
     ("modal-eliminar", "is_open"), ("store-id-a-eliminar", "data"),
     ("alerta-tabla", "children"), ("alerta-tabla", "is_open"),
-    ("alerta-tabla", "color"), ("tabla-transacciones", "selected_rows"),
-    ("intervalo-refresh", "n_intervals"),
+    ("alerta-tabla", "color"), ("store-id-edicion", "data"),
+    ("btn-guardar", "children"), ("intervalo-refresh", "n_intervals"),
 ]
 
 
-def borrar(llamar, id_tx):
+def borrar(llamar, id_tx, boton="btn-confirmar-eliminar", editando=None):
     return llamar(
         SALIDAS_BORRAR,
-        [("btn-eliminar", "n_clicks", 0), ("btn-cancelar-eliminar", "n_clicks", 0),
-         ("btn-confirmar-eliminar", "n_clicks", 1)],
-        [("tabla-transacciones", "selected_rows", [0]),
-         ("tabla-transacciones", "data", [{"ID_Tx": id_tx}]),
+        [(b, "n_clicks", 1 if b == boton else 0)
+         for b in ("btn-eliminar", "btn-cancelar-eliminar", "btn-confirmar-eliminar")],
+        [("store-id-edicion", "data", editando if editando is not None else id_tx),
          ("store-id-a-eliminar", "data", id_tx),
          ("intervalo-refresh", "n_intervals", 7)],
-        ["btn-confirmar-eliminar.n_clicks"],
+        [f"{boton}.n_clicks"],
     )
 
 
-def test_eliminar_refresca_la_tabla_y_avisa(llamar, db_doble):
+def test_eliminar_refresca_la_lista_y_avisa(llamar, db_doble):
     respuesta = borrar(llamar, "TX-1")
 
     assert db_doble.eliminadas == ["TX-1"]
     assert respuesta["alerta-tabla"]["color"] == "success"
     assert respuesta["intervalo-refresh"]["n_intervals"] == 8   # antes quedaba obsoleta
-    assert respuesta["tabla-transacciones"]["selected_rows"] == []
+    # Y el formulario sale del modo edición: el siguiente «Guardar» es un alta.
+    assert respuesta["store-id-edicion"]["data"] is None
 
 
 def test_si_el_borrado_falla_lo_dice(llamar, db_doble):
@@ -152,21 +152,20 @@ def test_si_el_borrado_falla_lo_dice(llamar, db_doble):
 
     assert respuesta["alerta-tabla"]["color"] == "danger"
     assert "intervalo-refresh" not in respuesta
+    assert "store-id-edicion" not in respuesta, "sigue editándola para reintentar"
 
 
-def test_los_montos_de_la_tabla_son_numericos(llamar):
-    # Como texto, la columna se ordenaba alfabéticamente ("9.00" > "1,000.00").
-    respuesta = llamar(
-        [("tabla-transacciones", "data")],
-        [("store-transacciones", "data", [
-            {"ID_Tx": "a", "Tipo": "Egreso", "Responsable": "Jose", "Monto": 1000.0},
-            {"ID_Tx": "b", "Tipo": "Egreso", "Responsable": "Jose", "Monto": 9.0}]),
-         ("filtro-tipo", "value", ""), ("filtro-responsable", "value", ""),
-         ("filtro-busqueda", "value", "")],
-        disparado=["store-transacciones.data"],
-    )
-    montos = [f["Monto"] for f in respuesta["tabla-transacciones"]["data"]]
-    assert all(isinstance(m, (int, float)) for m in montos)
+def test_el_boton_eliminar_pregunta_por_lo_que_se_esta_editando(llamar, db_doble):
+    respuesta = borrar(llamar, None, boton="btn-eliminar", editando="TX-9")
+
+    assert respuesta["modal-eliminar"]["is_open"] is True
+    assert respuesta["store-id-a-eliminar"]["data"] == "TX-9"
+    assert db_doble.eliminadas == [], "preguntar no borra nada"
+
+
+def test_sin_nada_en_edicion_no_hay_nada_que_eliminar(llamar, db_doble):
+    respuesta = borrar(llamar, None, boton="btn-eliminar", editando="")
+    assert respuesta["modal-eliminar"]["is_open"] is False
 
 
 # ── Cuenta destino de las transferencias ─────────────────────────────────────

@@ -43,6 +43,8 @@ PARES = [
     ("--jj-ok", "--jj-superficie", GRANDE, "importes que entran, pastillas OK"),
     ("--jj-bad", "--jj-superficie", GRANDE, "importes que salen, pastillas Excedido"),
     ("--jj-warn", "--jj-superficie", GRANDE, "pastillas de alerta"),
+    ("--jj-ingreso", "--jj-superficie", GRANDE, "importes que entran en la lista"),
+    ("--jj-gasto", "--jj-superficie", GRANDE, "importes que salen en la lista"),
 ]
 
 # (texto, degradado, mínimo, dónde): el texto contra CADA color del degradado,

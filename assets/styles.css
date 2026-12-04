@@ -9,12 +9,12 @@
      3. Base y armazón de la app
      4. Barra superior y barra de pestañas
      5. Bloques, títulos y textos
-     6. Inicio: cifra grande, periodo, KPIs y avisos
+     6. Cifra grande, KPIs y avisos
      7. Controles: segmentados, campos y botones
      8. Registrar
-     9. Movimientos (tabla)
+     9. Movimientos, calendario, Estadísticas y Cuentas
     10. Tarjetas de crédito y gestión de cuentas
-    11. Plan: semáforo y apariencia
+    11. Más: semáforo y apariencia
     12. Alertas, tablas, modales e insignias
     13. Pantallas grandes
     14. Accesibilidad e impresión
@@ -44,6 +44,9 @@
      seleccion              fila seleccionada, hover suave
      ok, bad, warn          entra / sale / atención (texto y rellenos)
      sobre-ok/bad/warn      texto sobre esos rellenos
+     ingreso, gasto         importes de la lista de movimientos, del
+                            calendario y de las cuentas (en casi todos los
+                            temas, los mismos tonos que ok y bad)
      hero, hero-texto,      la tarjeta del patrimonio neto
      hero-dato
      tc-1/2/3, tc-texto     caras de las tarjetas de crédito y su texto
@@ -83,6 +86,8 @@ html[data-tema="rosa"] {
     --jj-sobre-ok: #ffffff;
     --jj-sobre-bad: #ffffff;
     --jj-sobre-warn: #ffffff;
+    --jj-ingreso: #1f8566;
+    --jj-gasto: #cf3a32;
 
     --jj-hero: linear-gradient(140deg, #e33d85 0%, #db4592 52%, #cf4d8a 100%);
     --jj-hero-texto: #ffffff;
@@ -130,6 +135,8 @@ html[data-tema="verde"] {
     --jj-sobre-ok: #132A13;
     --jj-sobre-bad: #132A13;
     --jj-sobre-warn: #132A13;
+    --jj-ingreso: #7cd6b0;
+    --jj-gasto: #ff8a7a;
 
     --jj-hero: linear-gradient(140deg, #31572C 0%, #4F772D 55%, #7f954b 100%);
     --jj-hero-texto: #f6f9dd;
@@ -176,6 +183,8 @@ html[data-tema="cielo"] {
     --jj-sobre-ok: #ffffff;
     --jj-sobre-bad: #ffffff;
     --jj-sobre-warn: #ffffff;
+    --jj-ingreso: #198764;
+    --jj-gasto: #c9405a;
 
     --jj-hero: linear-gradient(140deg, #304D6D 0%, #2a6fb8 52%, #378ade 100%);
     --jj-hero-texto: #ffffff;
@@ -222,6 +231,8 @@ html[data-tema="carmesi"] {
     --jj-sobre-ok: #090809;
     --jj-sobre-bad: #ffffff;
     --jj-sobre-warn: #090809;
+    --jj-ingreso: #4fd1a6;
+    --jj-gasto: #ff3b3b;
 
     --jj-hero: linear-gradient(140deg, #F44E3F 0%, #F40000 45%, #9e0006 100%);
     --jj-hero-texto: #ffffff;
@@ -268,6 +279,8 @@ html[data-tema="oliva"] {
     --jj-sobre-ok: #ffffff;
     --jj-sobre-bad: #ffffff;
     --jj-sobre-warn: #ffffff;
+    --jj-ingreso: #2F7F62;
+    --jj-gasto: #B04A36;
 
     --jj-hero: linear-gradient(140deg, #A6A670 0%, #E2DE84 55%, #ECFEAA 100%);
     --jj-hero-texto: #2E2E33;
@@ -314,6 +327,8 @@ html[data-tema="frambuesa"] {
     --jj-sobre-ok: #ffffff;
     --jj-sobre-bad: #ffffff;
     --jj-sobre-warn: #3b1421;
+    --jj-ingreso: #13896b;
+    --jj-gasto: #d9531f;
 
     --jj-hero: linear-gradient(140deg, #D52941 0%, #b71b3b 50%, #990D35 100%);
     --jj-hero-texto: #FFF8E8;
@@ -360,6 +375,8 @@ html[data-tema="electrico"] {
     --jj-sobre-ok: #1b2022;
     --jj-sobre-bad: #1b2022;
     --jj-sobre-warn: #1b2022;
+    --jj-ingreso: #3ddc97;
+    --jj-gasto: #ff5c6c;
 
     --jj-hero: linear-gradient(140deg, #1452d4 0%, #2176FF 55%, #2c8ef3 100%);
     --jj-hero-texto: #ffffff;
@@ -377,6 +394,53 @@ html[data-tema="electrico"] {
     --jj-sombra: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
     --bs-link-color-rgb: 77, 173, 253;
     color-scheme: dark;
+}
+
+/* Coral: el estilo de las apps de gastos de bolsillo. Blanco y gris claro,
+   acento coral, ingresos en azul y gastos en rojo. Tema claro. */
+html[data-tema="coral"] {
+    --jj-fondo: #F4F4F6;
+    --jj-fondo-deco: linear-gradient(transparent, transparent);
+    --jj-superficie: #ffffff;
+    --jj-superficie-2: #f6f6f8;
+    --jj-borde: #e6e6ea;
+    --jj-texto: #1f1f24;
+    --jj-tenue: #66666f;
+
+    --jj-primario: #e8443e;
+    --jj-primario-hover: #d93a34;
+    --jj-primario-texto: #c62f2a;
+    --jj-secundario: #f27b76;
+    --jj-suave: #fbd5d3;
+    --jj-acento: #f27b76;
+    --jj-sobre-primario: #ffffff;
+    --jj-seleccion: #fdeceb;
+
+    --jj-ok: #1e8456;
+    --jj-bad: #d9363a;
+    --jj-warn: #b5641d;
+    --jj-sobre-ok: #ffffff;
+    --jj-sobre-bad: #ffffff;
+    --jj-sobre-warn: #ffffff;
+    --jj-ingreso: #2563d9;
+    --jj-gasto: #e23b3e;
+
+    --jj-hero: linear-gradient(140deg, #e23f39 0%, #e8443e 55%, #dd4a3f 100%);
+    --jj-hero-texto: #ffffff;
+    --jj-hero-dato: rgba(31, 31, 36, 0.16);
+    --jj-tc-1: linear-gradient(135deg, #e23f39 0%, #d6453c 100%);
+    --jj-tc-2: linear-gradient(135deg, #2b2b33 0%, #4a4a55 100%);
+    --jj-tc-3: linear-gradient(135deg, #1f56c2 0%, #2563d9 100%);
+    --jj-tc-texto: #ffffff;
+    --jj-tc-brillo: rgba(255, 255, 255, 0.12);
+
+    --jj-seg-activo: #ffffff;
+    --jj-seg-activo-texto: #1f1f24;
+    --jj-barra: rgba(255, 255, 255, 0.94);
+
+    --jj-sombra: 0 1px 2px rgba(31, 31, 36, 0.05), 0 6px 18px -10px rgba(31, 31, 36, 0.16);
+    --bs-link-color-rgb: 198, 47, 42;
+    color-scheme: light;
 }
 
 /* ── 2. Puente con Bootstrap ──────────────────────────────────────────────── */
@@ -418,7 +482,7 @@ h1, h2, h3, h4, h5, h6 {
 
 /* Los importes se leen mejor con cifras de ancho fijo: las columnas cuadran. */
 .hero-valor, .kpi-valor, .tc-deuda, .monto-input, .table td,
-#tabla-transacciones td {
+.cifra, .cal-dia, .stats-monto, .cuenta-monto {
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum";
 }
@@ -434,18 +498,18 @@ h1, h2, h3, h4, h5, h6 {
     padding: 16px 16px calc(104px + env(safe-area-inset-bottom));
 }
 
-/* Una vista a la vez. Sin data-vista (primera visita), se ve Inicio. */
+/* Una vista a la vez. Sin data-vista (primera visita), se ve Movimientos. */
 .vista {
     display: none;
     animation: aparecer 0.22s ease both;
 }
 
-html:not([data-vista]) #vista-inicio,
-html[data-vista="inicio"] #vista-inicio,
+html:not([data-vista]) #vista-movimientos,
 html[data-vista="movimientos"] #vista-movimientos,
+html[data-vista="estadisticas"] #vista-estadisticas,
 html[data-vista="registrar"] #vista-registrar,
 html[data-vista="cuentas"] #vista-cuentas,
-html[data-vista="plan"] #vista-plan {
+html[data-vista="mas"] #vista-mas {
     display: block;
 }
 
@@ -558,7 +622,7 @@ html[data-vista="plan"] #vista-plan {
     bottom: 0;
     z-index: 1030;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     align-items: end;
     padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
     background: var(--jj-barra);
@@ -596,41 +660,46 @@ html[data-vista="plan"] #vista-plan {
     transform: scale(0.9);
 }
 
-html:not([data-vista]) .tab-inicio,
-html[data-vista="inicio"] .tab-inicio,
+html:not([data-vista]) .tab-movimientos,
 html[data-vista="movimientos"] .tab-movimientos,
+html[data-vista="estadisticas"] .tab-estadisticas,
 html[data-vista="cuentas"] .tab-cuentas,
-html[data-vista="plan"] .tab-plan {
+html[data-vista="mas"] .tab-mas {
     color: var(--jj-primario-texto);
 }
 
-html:not([data-vista]) .tab-inicio .tab-icono,
-html[data-vista="inicio"] .tab-inicio .tab-icono,
+html:not([data-vista]) .tab-movimientos .tab-icono,
 html[data-vista="movimientos"] .tab-movimientos .tab-icono,
+html[data-vista="estadisticas"] .tab-estadisticas .tab-icono,
 html[data-vista="cuentas"] .tab-cuentas .tab-icono,
-html[data-vista="plan"] .tab-plan .tab-icono {
+html[data-vista="mas"] .tab-mas .tab-icono {
     background: color-mix(in srgb, var(--jj-primario) 16%, transparent);
 }
 
-/* Registrar es la acción de todos los días: botón central, más grande. */
-.tab-registrar .tab-icono {
-    width: 56px;
-    height: 56px;
-    margin-top: -26px;
-    border-radius: 19px;
-    background: var(--jj-hero);
-    color: var(--jj-hero-texto);
-    font-size: 1.35rem;
-    box-shadow: 0 12px 26px -8px color-mix(in srgb, var(--jj-primario) 70%, transparent);
+/* Registrar es la acción de todos los días: el «+» flota encima de la barra,
+   al alcance del pulgar, en todas las vistas menos en el propio formulario. */
+.fab {
+    position: fixed;
+    right: 18px;
+    bottom: calc(80px + env(safe-area-inset-bottom));
+    z-index: 1031;
+    width: 58px;
+    height: 58px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: var(--jj-primario);
+    color: var(--jj-sobre-primario);
+    font-size: 1.4rem;
+    box-shadow: 0 12px 26px -8px color-mix(in srgb, var(--jj-primario) 75%, transparent);
+    cursor: pointer;
+    transition: transform 140ms ease;
 }
 
-html[data-vista="registrar"] .tab-registrar {
-    color: var(--jj-primario-texto);
-}
+.fab:active { transform: scale(0.92); }
 
-html[data-vista="registrar"] .tab-registrar .tab-icono {
-    transform: rotate(45deg);
-}
+html[data-vista="registrar"] .fab { display: none; }
 
 /* ── 5. Bloques, títulos y textos ─────────────────────────────────────────── */
 
@@ -732,7 +801,7 @@ html[data-vista="registrar"] .tab-registrar .tab-icono {
 
 .hero-datos {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
 }
 
@@ -758,22 +827,6 @@ html[data-vista="registrar"] .tab-registrar .tab-icono {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.periodo {
-    margin-bottom: 14px;
-}
-
-.rango-activo {
-    margin: 8px 2px 2px;
-    font-size: 0.8rem;
-    font-weight: 700;
-    color: var(--jj-primario-texto);
-}
-
-.periodo small {
-    font-size: 0.72rem;
-    margin: 0 2px;
 }
 
 .kpis {
@@ -1209,7 +1262,89 @@ html[data-tema] .btn-secondary {
     border-radius: 6px;
 }
 
-/* ── 9. Movimientos ───────────────────────────────────────────────────────── */
+/* ── 9. Movimientos, calendario, Estadísticas y Cuentas ───────────────────── */
+
+/* Importes: azul lo que entra, rojo lo que sale, neutro lo que solo se mueve
+   de una cuenta a otra. */
+.cifra { font-weight: 700; white-space: nowrap; }
+.cifra-ingreso { color: var(--jj-ingreso); }
+.cifra-gasto   { color: var(--jj-gasto); }
+.cifra-transferencia { color: var(--jj-tenue); }
+
+/* ‹ nov 2026 › */
+.nav-ciclo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.nav-flecha {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--jj-texto);
+    font-size: 1rem;
+    cursor: pointer;
+}
+
+.nav-flecha:hover { background: var(--jj-seleccion); }
+
+.nav-etiqueta {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 1.2;
+}
+
+.nav-etiqueta strong { font-size: 1.1rem; font-weight: 800; }
+.nav-etiqueta small  { font-size: 0.72rem; }
+
+/* Ingresos · Gastos · Saldo del ciclo */
+.resumen-ciclo {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-bottom: 12px;
+    padding: 10px 6px;
+    border-radius: 16px;
+    background: var(--jj-superficie);
+    border: 1px solid var(--jj-borde);
+    text-align: center;
+}
+
+.resumen-dato { min-width: 0; }
+.resumen-dato + .resumen-dato { border-left: 1px solid var(--jj-borde); }
+
+.resumen-dato small {
+    display: block;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--jj-tenue);
+}
+
+.resumen-dato .cifra {
+    display: block;
+    font-size: 0.92rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.segmentado-modo, .segmentado-stats { margin-bottom: 12px; }
+
+.buscar {
+    margin-bottom: 12px;
+}
+
+.buscar > summary {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--jj-primario-texto);
+    cursor: pointer;
+    padding: 4px 2px 8px;
+}
 
 .buscador {
     margin-bottom: 10px;
@@ -1219,110 +1354,240 @@ html[data-tema] .btn-secondary {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin-bottom: 12px;
 }
 
-#tabla-transacciones .dash-spreadsheet-container {
-    border-radius: 14px;
-    overflow: hidden;
+.vacio {
+    padding: 28px 8px;
+    text-align: center;
+}
+
+/* Un día: cabecera con el número grande y sus totales, y sus movimientos. */
+.dia {
+    margin-bottom: 10px;
+    border-radius: 16px;
+    background: var(--jj-superficie);
     border: 1px solid var(--jj-borde);
+    overflow: hidden;
 }
 
-#tabla-transacciones .dash-cell,
-#tabla-transacciones .dash-header {
-    white-space: normal;
-    height: auto;
+.dia-cabecera {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--jj-borde);
 }
 
-/* La fecha y el monto nunca se parten en dos líneas. */
-#tabla-transacciones [data-dash-column="Fecha"],
-#tabla-transacciones [data-dash-column="Monto"] {
-    white-space: nowrap !important;
+.dia-numero {
+    font-size: 1.35rem;
+    font-weight: 800;
+    min-width: 1.6em;
 }
 
-#tabla-transacciones td.dash-select-cell,
-#tabla-transacciones th.dash-select-header {
-    background-color: var(--jj-superficie) !important;
-    border-bottom: 1px solid var(--jj-borde) !important;
-    width: 34px;
-    /* La celda es más estrecha que el radio con su relleno: sin esto asoma
-       la elipsis («…») de style_cell junto a cada círculo. */
-    text-overflow: clip !important;
-}
-
-/* Dash le aplica style_cell, no style_header: sin esto la esquina de la
-   cabecera sale del color de las filas. */
-#tabla-transacciones th.dash-select-header {
-    background-color: var(--jj-superficie-2) !important;
-}
-
-/* Radios dibujados con el tema: los del navegador en modo oscuro son discos
-   grises que no pegan con ninguna paleta. */
-#tabla-transacciones input[type="radio"] {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 18px;
-    height: 18px;
-    margin: 0;
-    border-radius: 50%;
-    border: 2px solid var(--jj-tenue);
+.dia-semana {
+    padding: 1px 7px;
+    border-radius: 6px;
+    font-size: 0.7rem;
+    font-weight: 700;
     background: var(--jj-superficie-2);
-    cursor: pointer;
-    vertical-align: middle;
-}
-
-#tabla-transacciones input[type="radio"]:checked {
-    border-color: var(--jj-primario);
-    background: radial-gradient(circle, var(--jj-primario) 0 4px, var(--jj-superficie-2) 5px);
-}
-
-/* La fila elegida con el círculo se tiñe entera. {"state": "selected"} de
-   style_data_conditional solo marca la celda activa, no la fila elegida. */
-#tabla-transacciones tr:has(input[type="radio"]:checked) td {
-    background-color: var(--jj-seleccion) !important;
-}
-
-#tabla-transacciones .previous-next-container {
-    padding: 8px 4px 0;
     color: var(--jj-tenue);
 }
 
-#tabla-transacciones .previous-next-container button {
+.dia-mes { font-size: 0.74rem; white-space: nowrap; }
+
+.dia-totales {
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 10px;
+    font-size: 0.8rem;
+}
+
+/* Una fila: categoría · detalle y cuenta · importe. Toda ella es el botón. */
+.mov {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.6fr) auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--jj-texto);
+    text-align: left;
+    cursor: pointer;
+}
+
+.mov + .mov { border-top: 1px solid color-mix(in srgb, var(--jj-borde) 70%, transparent); }
+.mov:hover, .mov:focus-visible { background: var(--jj-seleccion); }
+
+.mov-categoria {
+    font-size: 0.76rem;
+    color: var(--jj-tenue);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mov-centro {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.mov-detalle, .mov-cuenta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mov-detalle { font-size: 0.9rem; font-weight: 600; }
+.mov-cuenta  { font-size: 0.72rem; color: var(--jj-tenue); }
+.mov .cifra  { font-size: 0.92rem; }
+
+/* Calendario: semanas de lunes a domingo. */
+.calendario {
+    margin-bottom: 12px;
+    padding: 8px;
+    border-radius: 16px;
+    background: var(--jj-superficie);
     border: 1px solid var(--jj-borde);
+}
+
+.cal-rejilla {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 2px;
+}
+
+.cal-semana {
+    padding: 4px 0;
+    text-align: center;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--jj-tenue);
+}
+
+.cal-dia {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-height: 62px;
+    padding: 4px 3px;
+    border: 1px solid transparent;
     border-radius: 10px;
     background: var(--jj-superficie-2);
     color: var(--jj-texto);
-    min-width: 34px;
-    min-height: 34px;
+    font-size: 0.62rem;
+    line-height: 1.25;
+    text-align: right;
+    overflow: hidden;
+    cursor: pointer;
 }
 
-#tabla-transacciones .previous-next-container input {
-    background: var(--jj-superficie-2);
+.cal-numero {
+    text-align: left;
+    font-size: 0.78rem;
+    font-weight: 700;
+    margin-bottom: auto;
+}
+
+.cal-dia.finde .cal-numero { color: var(--jj-primario-texto); }
+.cal-dia.hoy { border-color: var(--jj-primario); }
+.cal-dia.elegido { background: var(--jj-seleccion); border-color: var(--jj-primario-texto); }
+.cal-dia .cifra-ingreso, .cal-dia .cifra-gasto { font-weight: 700; }
+
+/* Estadísticas: la lista que acompaña al pastel. */
+.grafico-donut { height: 280px; }
+
+.stats-fila {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 2px;
+}
+
+.stats-fila + .stats-fila { border-top: 1px solid var(--jj-borde); }
+
+.stats-pct {
+    padding: 3px 0;
+    border-radius: 7px;
+    text-align: center;
+    font-size: 0.74rem;
+    font-weight: 800;
     color: var(--jj-texto);
+    background: color-mix(in srgb, var(--stats-color) 30%, var(--jj-superficie));
+    border-left: 4px solid var(--stats-color);
+}
+
+.stats-nombre { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats-monto  { font-weight: 700; white-space: nowrap; }
+
+/* Cuentas: grupos con su total y una fila por cuenta. */
+.lista-cuentas {
+    margin-bottom: 14px;
+    border-radius: 16px;
+    background: var(--jj-superficie);
     border: 1px solid var(--jj-borde);
-    border-radius: 8px;
+    overflow: hidden;
 }
 
-#tabla-transacciones .dash-spreadsheet-inner td.focused {
-    background-color: var(--jj-seleccion) !important;
+.grupo-cabecera {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 14px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--jj-tenue);
+    background: var(--jj-superficie-2);
+    border-bottom: 1px solid var(--jj-borde);
 }
 
-/* En el teléfono la tabla enseña solo lo que se lee de un vistazo: fecha,
-   categoría, detalle y monto. Lo demás vuelve en pantallas más anchas. */
-@media (max-width: 991.98px) {
-    #tabla-transacciones [data-dash-column="ID_Tx"],
-    #tabla-transacciones [data-dash-column="Subcategoria"] {
-        display: none;
-    }
+.cuenta-fila {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 12px 14px;
+    border: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--jj-borde) 70%, transparent);
+    background: transparent;
+    color: var(--jj-texto);
+    text-align: left;
+    cursor: pointer;
 }
 
-@media (max-width: 575.98px) {
-    #tabla-transacciones [data-dash-column="Detalle"],
-    #tabla-transacciones [data-dash-column="Responsable"],
-    #tabla-transacciones [data-dash-column="Tipo"],
-    #tabla-transacciones [data-dash-column="Cuenta_Origen"] {
-        display: none;
-    }
+.cuenta-fila:hover { background: var(--jj-seleccion); }
+.cuenta-nombre { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.cuenta-monto  { font-weight: 700; white-space: nowrap; }
+.cuenta-flecha { font-size: 0.7rem; color: var(--jj-tenue); }
+
+.cuentas-pie { padding: 6px 14px 10px; }
+
+.pie-fila {
+    display: flex;
+    justify-content: space-between;
+    padding: 3px 0;
+    font-size: 0.85rem;
+    color: var(--jj-tenue);
+}
+
+.pie-fila.fuerte { font-weight: 800; color: var(--jj-texto); }
+
+.hero-cuentas .hero-valor { margin-bottom: 12px; }
+
+.hoja-cuenta-cabecera {
+    margin-bottom: 14px;
+    text-align: center;
+}
+
+.hoja-cuenta-saldo {
+    font-size: 1.6rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
 }
 
 /* ── 10. Tarjetas de crédito y gestión ────────────────────────────────────── */
@@ -1530,11 +1795,21 @@ html[data-tema] .acordeon {
     color: var(--jj-tenue);
 }
 
-/* Selector de tema: hoja que sube desde abajo (dbc.Offcanvas). */
-html[data-tema] .hoja-temas {
+/* Hojas (dbc.Offcanvas): el selector de tema y Gestionar cuentas suben desde
+   abajo; los movimientos de una cuenta entran por el costado. */
+html[data-tema] .hoja-temas,
+html[data-tema] .hoja-gestion,
+html[data-tema] .hoja-cuenta {
     --bs-offcanvas-bg: var(--jj-superficie);
     --bs-offcanvas-color: var(--jj-texto);
     --bs-offcanvas-border-color: var(--jj-borde);
+}
+
+.hoja-cuenta .offcanvas-title,
+.hoja-gestion .offcanvas-title { font-weight: 800; }
+
+html[data-tema] .hoja-temas,
+html[data-tema] .hoja-gestion {
     height: auto;
     max-height: 85vh;
     max-height: 85dvh;
@@ -1730,8 +2005,7 @@ html[data-tema] .text-primary { color: var(--jj-primario-texto) !important; }
         border-right: 1px solid var(--jj-borde);
     }
 
-    .tab-registrar { order: -1; margin-bottom: 18px; }
-    .tab-registrar .tab-icono { margin-top: 0; }
+    .fab { right: 28px; bottom: 28px; }
 
     .carrusel {
         grid-auto-flow: row;

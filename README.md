@@ -49,11 +49,11 @@ y quién registra gastos salen de `marca.py`, no del código. Un despliegue es
 un cliente.
 
 Las **categorías** van un paso más allá: viven en la hoja de datos de cada
-pareja, que las añade y las quita desde la app misma (Plan → Categorías), sin
+pareja, que las añade y las quita desde la app misma (Más → Categorías), sin
 que nadie tenga que redesplegar. `CATEGORIAS_JSON` solo decide con cuáles
 arranca una instancia nueva.
 
-La **contraseña** igual: cada persona cambia la suya en Plan → Tu contraseña,
+La **contraseña** igual: cada persona cambia la suya en Más → Tu contraseña,
 y el hash queda en la hoja `Acceso`. Como las dos son editoras de ese
 documento, lo guardado va firmado con `SECRETO_SESION`, que vive en el
 servidor y ellas no ven: una fila editada a mano no cuadra con su firma y se
@@ -223,22 +223,31 @@ financiero importa, el aviso no.
 
 ### La interfaz: una app de móvil
 
-La página se maneja como una app: barra arriba con el saludo, el tema,
-«Actualizar todo» y salir, y **cinco pestañas abajo**, al alcance del pulgar
-(en el ordenador pasan a un riel a la izquierda):
+La página se maneja como las apps de gastos de bolsillo: barra arriba con el
+saludo, el tema, «Actualizar todo» y salir; **cuatro pestañas abajo**, al
+alcance del pulgar (en el ordenador pasan a un riel a la izquierda), y un
+**botón «+» flotante** para registrar.
 
 | Pestaña | Qué hay |
 |---------|---------|
-| **Inicio** | Patrimonio neto en grande, avisos de las tarjetas, período, KPIs, validación diaria y gráficos |
-| **Movimientos** | Historial con buscador, filtros y editar / eliminar |
-| **Registrar** (botón central) | Monto grande primero, tipo, categoría, cuenta, factura escaneada |
-| **Cuentas** | Tarjetas de crédito dibujadas con su deuda y estado, gestión de cuentas y patrimonio |
-| **Plan** | Semáforo del presupuesto con barras, ajustar presupuesto y apariencia |
+| **Movimientos** (la que se abre) | Avisos de las tarjetas y validación diaria arriba. Debajo, `‹ nov 2026 ›` para pasar de ciclo, lo que entró, lo que salió y el saldo del ciclo, y la lista **agrupada por día** con el total de cada día. **Calendario** enseña el ciclo en semanas con lo de cada día; al tocar un día salen sus movimientos. «Buscar y filtrar» busca en todos los ciclos |
+| **Estadísticas** | Pastel de gastos o de ingresos del ciclo, con la lista de categorías de mayor a menor, su % y su monto; barras de ingresos y gastos de los últimos 6 ciclos; y el resumen (disponible, deudas, ahorro, presupuesto) |
+| **Cuentas** | Patrimonio neto con activos y pasivos; las cuentas agrupadas (cuentas, inversión, tarjetas, préstamos) con su saldo; al tocar una se abren sus movimientos. «Gestionar cuentas» abre una hoja con las operaciones de siempre. Debajo, las tarjetas de crédito dibujadas |
+| **Más** | Semáforo del presupuesto, ajustar presupuesto, categorías, contraseña y apariencia |
+| **+** (flotante) | El formulario en blanco: monto grande primero, tipo, categoría, cuenta, factura escaneada |
+
+**Tocar un movimiento lo abre para editarlo**, con un botón «Eliminar» debajo.
+Al guardar o eliminar se vuelve a la lista. El «+» siempre abre el formulario
+en blanco, aunque antes se estuviera editando otro movimiento.
+
+Las flechas del ciclo de Movimientos y de Estadísticas mueven el mismo ciclo:
+si pasas a octubre en una, la otra también lo enseña. Al volver a entrar se
+abre el ciclo en curso.
 
 Cambiar de pestaña no va al servidor (lo hace `assets/app.js`), y la última
 pestaña abierta se recuerda.
 
-#### Siete temas, recordados en cada aparato
+#### Ocho temas, recordados en cada aparato
 
 | Tema | Paleta | Estilo |
 |------|--------|--------|
@@ -249,8 +258,9 @@ pestaña abierta se recuerda.
 | **Oliva** | `ECFEAA` · `E2DE84` · `A6A670` · `86836D` · `626267` | Claro |
 | **Frambuesa** | `FFFFFF` · `FFF8E8` · `FCD581` · `D52941` · `990D35` | Claro |
 | **Eléctrico** | `31393C` · `2176FF` · `33A1FD` · `FDCA40` · `F79824` | Oscuro |
+| **Coral** | `FFFFFF` · `F4F4F6` · `E8443E` · `2563D9` · `1F1F24` | Claro, al estilo de las apps de gastos: ingresos en azul y gastos en rojo |
 
-Se elige con el botón de la paleta (arriba) o en **Plan → Apariencia**: sube
+Se elige con el botón de la paleta (arriba) o en **Más → Apariencia**: sube
 una hoja con una muestra de cada tema, y tocar una lo aplica al momento, así
 que se pueden ir probando. La elección se guarda en el navegador
 (`localStorage`), así que al volver a entrar sale el mismo tema, sin
@@ -286,7 +296,7 @@ de la misma familia.
 
 ### Cuentas y tarjetas desde la app
 
-En **Cuentas → Gestionar**, sin abrir la hoja de cálculo:
+En **Cuentas → Gestionar cuentas**, sin abrir la hoja de cálculo:
 
 | Acción | Qué hace en la hoja `Cuentas_y_Tarjetas` |
 |--------|------------------------------------------|
@@ -373,7 +383,7 @@ El correo trae dos botones:
 | ✓ Sí, está completo | Registra la validación en un clic, sin entrar a la app |
 | ✎ Faltan gastos | Lleva a la app para añadir lo que falte |
 
-También se puede validar desde la tarjeta **Validación diaria** del dashboard.
+También se puede validar desde la tarjeta **Validación diaria**, arriba en Movimientos.
 En cuanto **validan los dos**, los botones desaparecen y la tarjeta pasa a decir
 «Día cerrado: validado por los dos», con quién confirmó y a qué hora. Dejar los
 botones ahí solo invitaría a validar dos veces lo mismo.
@@ -472,9 +482,9 @@ Por eso un ciclo va **del día 14 al día 13 del mes siguiente**.
 Cada ciclo se etiqueta con **su mes de inicio**, que es el mes cuyos sueldos lo
 financian. Un gasto del 5 de octubre pertenece al ciclo `09-2026`.
 
-Esto afecta al filtro del dashboard (ciclo / 3 ciclos / 12 ciclos), al gráfico
-de barras, al semáforo, al gasto del período y a la etiqueta con la que se
-guarda el presupuesto. El día de inicio se cambia con `DIA_INICIO_CICLO`.
+Esto afecta a las flechas `‹ ›` de Movimientos y Estadísticas, al calendario,
+al gráfico de barras, al semáforo, al gasto del período y a la etiqueta con la
+que se guarda el presupuesto. El día de inicio se cambia con `DIA_INICIO_CICLO`.
 
 ### Caché de lecturas y cuota de Google Sheets
 
@@ -735,23 +745,23 @@ tarjeta se note en el presupuesto igual que cualquier otro gasto del ciclo.
 | Módulo | Descripción |
 |--------|-------------|
 | Acceso | Pantalla de entrada con contraseña y, opcionalmente, código del móvil. Todo lo demás queda detrás |
-| Filtro de Período | Mes / trimestre / año / histórico. Afecta a gráficos, semáforo y gasto del período |
+| Ciclo `‹ nov 2026 ›` | El ciclo que se mira en Movimientos y Estadísticas. Afecta a la lista, el calendario, el pastel, el semáforo y el gasto del período |
 | KPI Cards | Balance disponible, deuda TC, total ahorrado, % presupuesto |
-| Formulario | Registro rápido de transacciones (optimizado móvil) |
-| Historial | Tabla con filtros, edición y eliminación en línea |
-| Barras Ingresos/Egresos | Comparación mes a mes dentro del período |
-| Donut de Gastos | Desglose por categoría del período seleccionado |
+| Formulario | Registro rápido de transacciones (optimizado móvil), con el «+» |
+| Movimientos | Lista por día o calendario; tocar un movimiento lo edita |
+| Barras Ingresos/Gastos | Los 6 ciclos que acaban en el elegido |
+| Pastel | Gastos o ingresos por categoría del ciclo, con su lista |
 | Semáforo Presupuesto | Progreso vs. límite por categoría |
 | Patrimonio | Activos y pasivos con saldos actualizados |
 
-### Alcance del filtro de período
+### Qué sigue al ciclo elegido
 
-| Sigue al filtro | Siempre estado actual |
-|-----------------|-----------------------|
-| Gráfico Ingresos/Egresos, donut de gastos, semáforo de presupuesto, KPI "Presupuesto Consumido" | KPIs de saldo (disponible, deuda TC, total ahorrado) y tablas de Patrimonio y Pasivos |
+| Sigue al ciclo | Siempre estado actual |
+|----------------|-----------------------|
+| Lista y calendario de Movimientos, pastel, barras, semáforo de presupuesto, KPI "Presupuesto Consumido" | KPIs de saldo (disponible, deuda TC, total ahorrado) y la pestaña Cuentas |
 
 Los saldos son una foto del estado actual de las cuentas: no cambian porque
-mires el trimestre en vez del mes. El gasto y el presupuesto sí son magnitudes
+mires el ciclo pasado. El gasto y el presupuesto sí son magnitudes
 de flujo y se recortan al período elegido.
 
 ---
@@ -887,7 +897,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**425 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**614 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -900,7 +910,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 425 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 614 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
