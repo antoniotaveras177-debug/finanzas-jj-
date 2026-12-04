@@ -158,7 +158,16 @@ def test_un_presupuesto_sin_columna_de_tope_no_revienta(app_mod):
 ])
 def test_los_titulos_reflejan_el_periodo(app_mod, periodo, etiqueta):
     rango = app_mod.filtrar_fechas_locales(periodo)
-    assert all(etiqueta in t for t in app_mod.actualizar_titulos_periodo(rango))
+    _, donut, semaforo = app_mod.actualizar_titulos_periodo(rango)
+    assert etiqueta in donut and etiqueta in semaforo
+
+
+def test_un_ciclo_pasado_se_nombra_por_su_mes(app_mod):
+    rango = app_mod.rango_de_ciclo(-1)
+    mes = app_mod.ciclo_es(app_mod.inicio_ciclo(rango["inicio"]))
+    barras, donut, _ = app_mod.actualizar_titulos_periodo(rango)
+    assert donut == f"· Ciclo {mes}"
+    assert barras == f"· {app_mod.CICLOS_TENDENCIA} ciclos hasta {mes}"
 
 
 @pytest.mark.parametrize("datos", [

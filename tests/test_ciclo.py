@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pytest
 
 import database as D
-from conftest import dia_de_ciclo, etiqueta_de_ciclo
+from conftest import dia_de_ciclo, etiqueta_de_ciclo, textos
 
 
 def test_el_dia_de_inicio_siempre_existe_en_cualquier_mes():
@@ -100,15 +100,45 @@ def test_el_presupuesto_se_guarda_con_la_etiqueta_del_ciclo_en_curso(db_doble, a
     assert db_doble.presupuestos_guardados[0][0] == D.etiqueta_ciclo()
 
 
-def test_la_app_muestra_las_fechas_reales_del_periodo(app_mod):
-    rango = app_mod.filtrar_fechas_locales("mes_actual")
-    texto = app_mod.mostrar_rango_activo(rango)
+def test_el_navegador_muestra_las_fechas_reales_del_ciclo(app_mod):
+    rango, _, etiqueta, _ = app_mod.fijar_ciclo(0)
+    texto = textos(etiqueta)
     # Las fechas del ciclo no son obvias de memoria: deben estar a la vista.
-    assert app_mod.fecha_es(rango["inicio"]) in texto
-    assert app_mod.fecha_es(rango["fin"]) in texto
+    ini, fin = (date.fromisoformat(rango[k]) for k in ("inicio", "fin"))
+    assert f"{ini.day} {app_mod.MESES_ABREV[ini.month - 1]}" in texto
+    assert f"{fin.day} {app_mod.MESES_ABREV[fin.month - 1]}" in texto
 
 
 def test_los_meses_se_rotulan_en_espanol(app_mod):
     # strftime("%b") depende del idioma del sistema; en Render salía en inglés.
-    texto = app_mod.mostrar_rango_activo(app_mod.filtrar_fechas_locales("mes_actual"))
+    texto = textos(app_mod.fijar_ciclo(0)[2]).lower()
     assert any(mes in texto for mes in app_mod.MESES_ABREV)
+
+
+def test_el_navegador_va_y_vuelve_de_ciclo_en_ciclo(app_mod):
+    actual = app_mod.rango_de_ciclo(0)
+    anterior = app_mod.rango_de_ciclo(-1)
+    assert actual == app_mod.filtrar_fechas_locales("mes_actual")
+    assert anterior["inicio"] == dia_de_ciclo(0, -1)
+    assert anterior["fin"] == dia_de_ciclo(-1)
+    assert anterior["etiquetas"] == [etiqueta_de_ciclo(-1)]
+
+
+def test_las_flechas_mueven_el_mismo_ciclo_en_las_dos_vistas(llamar):
+    def flecha(cual, actual):
+        entradas = [(f"nav-{x}", "n_clicks", 1 if f"nav-{x}" == cual else 0)
+                    for x in ("ant-mov", "sig-mov", "ant-est", "sig-est")]
+        r = llamar([("store-ciclo", "data")], entradas,
+                   [("store-ciclo", "data", actual)], [f"{cual}.n_clicks"])
+        return r["store-ciclo"]["data"]
+
+    assert flecha("nav-ant-mov", 0) == -1
+    assert flecha("nav-sig-est", -1) == 0
+    assert flecha("nav-ant-est", -1) == -2
+
+
+def test_las_barras_miran_los_seis_ciclos_que_acaban_en_el_elegido(app_mod):
+    tendencia = app_mod.rango_tendencia(-1)
+    assert tendencia["fin"] == app_mod.rango_de_ciclo(-1)["fin"]
+    assert tendencia["inicio"] == dia_de_ciclo(0, -app_mod.CICLOS_TENDENCIA)
+    assert len(tendencia["etiquetas"]) == app_mod.CICLOS_TENDENCIA

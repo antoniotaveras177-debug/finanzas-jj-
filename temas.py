@@ -74,6 +74,16 @@ TEMAS = {
         "serie": ["#D52941", "#e0a42a", "#6e0a28", "#f28a98", "#8f6410",
                   "#FCD581", "#a27983", "#f6c3c9"],
     },
+    # Coral: blanco con acento coral, ingresos en azul y gastos en rojo, como
+    # las apps de gastos de bolsillo.
+    "coral": {
+        "nombre": "Coral", "oscuro": False, "barra": "#F4F4F6",
+        "muestras": ["#FFFFFF", "#F4F4F6", "#E8443E", "#2563D9", "#1F1F24"],
+        "texto": "#1f1f24", "tenue": "#66666f", "rejilla": "#ececf0",
+        "ingreso": "#2563d9", "egreso": "#e23b3e",
+        "serie": ["#E8443E", "#F59E3B", "#F2C94C", "#6FBF73", "#3BAFC4",
+                  "#5B8DEF", "#9B7BE0", "#E27BB1"],
+    },
     "electrico": {
         "nombre": "Eléctrico", "oscuro": True, "barra": "#1b2022",
         "muestras": ["#31393C", "#2176FF", "#33A1FD", "#FDCA40", "#F79824"],
@@ -98,6 +108,7 @@ VARIABLES = [
     "--jj-seleccion",
     "--jj-ok", "--jj-bad", "--jj-warn",
     "--jj-sobre-ok", "--jj-sobre-bad", "--jj-sobre-warn",
+    "--jj-ingreso", "--jj-gasto",
     "--jj-hero", "--jj-hero-texto", "--jj-hero-dato",
     "--jj-tc-1", "--jj-tc-2", "--jj-tc-3", "--jj-tc-texto", "--jj-tc-brillo",
     "--jj-seg-activo", "--jj-seg-activo-texto", "--jj-barra",

@@ -52,7 +52,7 @@ def test_los_graficos_usan_los_mismos_colores_que_la_pagina(clave):
     # que se desvía es un gráfico de otro color que el resto de la página.
     t, css = temas.TEMAS[clave], CSS[clave]
     pares = {"texto": "--jj-texto", "tenue": "--jj-tenue",
-             "ingreso": "--jj-ok", "egreso": "--jj-bad"}
+             "ingreso": "--jj-ingreso", "egreso": "--jj-gasto"}
     for campo, variable in pares.items():
         assert rgb(t[campo]) == rgb(css[variable]), f"{clave}.{campo} ≠ {variable}"
 
