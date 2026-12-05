@@ -90,7 +90,8 @@ def guardar_tc(llamar, boton="btn-tc-guardar", **campos):
         SALIDAS_TC,
         [("btn-tc-guardar", "n_clicks", 1), ("btn-tc-pagada", "n_clicks", 1)],
         [(k, "value", v) for k, v in valores.items()]
-        + [("store-cuentas", "data", CUENTAS), ("intervalo-refresh", "n_intervals", 0)],
+        + [("store-cuentas", "data", CUENTAS), ("intervalo-refresh", "n_intervals", 0),
+           ("inp-tc-banco", "value", None), ("inp-tc-red", "value", None)],
         [f"{boton}.n_clicks"],
     )
 

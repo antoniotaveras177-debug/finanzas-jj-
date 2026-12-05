@@ -120,12 +120,16 @@ COL_TC_FECHA = "Disponible_Actualizado"
 COLS_CUENTAS_FECHAS_TC = ["Dia_Corte", "Dia_Limite_Pago"]
 COL_TC_PAGO_CONFIRMADO = "Pago_Confirmado"
 
+# Cómo se ve la tarjeta: la clave del banco (ver bancos.py) y su red.
+COLS_CUENTAS_ASPECTO_TC = ["Banco", "Red_Tarjeta"]
+
 COLS_CUENTAS = (COLS_CUENTAS_BASE + COLS_CUENTAS_TC + [COL_TC_FECHA]
-                + COLS_CUENTAS_FECHAS_TC + [COL_TC_PAGO_CONFIRMADO])
+                + COLS_CUENTAS_FECHAS_TC + [COL_TC_PAGO_CONFIRMADO]
+                + COLS_CUENTAS_ASPECTO_TC)
 
 # Columnas de texto; el resto se leen como importe.
 COLS_CUENTAS_TEXTO = ("Nombre_Cuenta", "Tipo_Cuenta", COL_TC_FECHA,
-                      COL_TC_PAGO_CONFIRMADO)
+                      COL_TC_PAGO_CONFIRMADO, *COLS_CUENTAS_ASPECTO_TC)
 
 COLS_PRESUPUESTO = [
     "Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"

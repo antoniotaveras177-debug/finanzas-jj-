@@ -27,6 +27,7 @@ import notificaciones
 import avisos
 import seguridad
 import tarjetas
+import bancos
 import bot_telegram
 from temas import TEMAS, TEMA_POR_DEFECTO, tema_de
 import temas
@@ -243,6 +244,23 @@ def _salud():
         "hora": datetime.now().isoformat(timespec="seconds"),
         "activo_desde": _ARRANQUE.isoformat(timespec="seconds"),
     })
+
+
+@server.route("/logo-banco/<clave>")
+def _logo_banco(clave):
+    """El logo de un banco, servido por la propia app (ver bancos.py).
+
+    Va detrás del inicio de sesión como todo lo demás, y desde el mismo
+    dominio: la política de seguridad no deja cargar imágenes de fuera.
+    """
+    from flask import Response, abort
+
+    imagen = bancos.logo(clave)
+    if imagen is None:
+        abort(404)
+    contenido, tipo = imagen
+    return Response(contenido, mimetype=tipo,
+                    headers={"Cache-Control": "private, max-age=86400"})
 
 
 @server.route("/validar")
@@ -834,6 +852,12 @@ def crear_gestion_cuentas() -> dbc.Offcanvas:
                               "inp-tc-corte"), xs=6),
                 dbc.Col(campo("Día límite de pago", _dia("inp-tc-limite-pago", "Ej: 28"),
                               "inp-tc-limite-pago"), xs=6),
+                dbc.Col(campo("Banco", dbc.Select(
+                    id="inp-tc-banco", options=bancos.opciones_bancos(),
+                    placeholder="Para sus colores y su logo"), "inp-tc-banco"), xs=6),
+                dbc.Col(campo("Red", dbc.Select(
+                    id="inp-tc-red", options=[{"label": r, "value": r} for r in bancos.REDES],
+                    placeholder="Visa, Mastercard…"), "inp-tc-red"), xs=6),
             ], className="g-2"),
             html.Small("Con límite y disponible, la deuda es límite − disponible "
                        "(lo que dice el banco). Con los dos días, Telegram avisa "
@@ -2876,14 +2900,37 @@ def _texto_estado(e: dict) -> str:
     return "Pon el día de corte y el de pago para recibir avisos"
 
 
-def cara_tarjeta(e: dict) -> html.Div:
-    """Una tarjeta de crédito dibujada: deuda, uso del límite y su estado."""
+def marca_red(red: str):
+    """La red de la tarjeta en la esquina: Visa, Mastercard o Amex."""
+    if red == "Mastercard":
+        return html.Span([html.Span(className="mc-a"), html.Span(className="mc-b")],
+                         className="tc-red tc-red-mc", title="Mastercard")
+    if red == "Visa":
+        return html.Span("VISA", className="tc-red tc-red-visa")
+    if red == "American Express":
+        return html.Span("AMEX", className="tc-red tc-red-amex")
+    return html.I(className="fas fa-wifi tc-chip", style={"transform": "rotate(90deg)"})
+
+
+def cara_tarjeta(e: dict, cuenta: dict = None) -> html.Div:
+    """Una tarjeta de crédito dibujada: deuda, uso del límite y su estado.
+
+    Si la cuenta dice de qué banco es, la cara lleva sus colores y su logo; si
+    no, los del tema, como siempre.
+    """
+    cuenta = cuenta or {}
+    clave_banco = str(cuenta.get("Banco") or "").strip().lower()
+    banco = bancos.banco_de(clave_banco)
     tono = TONOS_ESTADO[e["estado"]]
     uso = e["uso"]
     cuerpo = [
         html.Div([
-            html.Span(e["nombre"], className="tc-nombre"),
-            html.I(className="fas fa-wifi tc-chip", style={"transform": "rotate(90deg)"}),
+            html.Span([
+                html.Img(src=f"/logo-banco/{clave_banco}", alt=banco["nombre"],
+                         className="tc-logo") if banco else None,
+                html.Span(e["nombre"], className="tc-nombre"),
+            ], className="tc-titular"),
+            marca_red(str(cuenta.get("Red_Tarjeta") or "").strip()),
         ], className="tc-fila"),
         html.Div([
             html.Small("Deuda", className="tc-etiqueta"),
@@ -2908,7 +2955,8 @@ def cara_tarjeta(e: dict) -> html.Div:
     ], className="tc-fila tc-pequeno"))
 
     return html.Div([
-        html.Div(cuerpo, className="tc-cara"),
+        html.Div(cuerpo, className="tc-cara",
+                 style={"background": bancos.fondo(clave_banco)} if banco else None),
         html.Div([html.I(className=f"fas {ICONOS_ESTADO[e['estado']]} me-2"),
                   html.Span(_texto_estado(e))],
                  className=f"tc-estado pastilla-{tono}"),
@@ -2920,8 +2968,9 @@ def cara_tarjeta(e: dict) -> html.Div:
     Output("resumen-tarjetas-inicio", "children"),
     Input("store-balances", "data"),
     Input("store-transacciones", "data"),
+    Input("store-cuentas", "data"),
 )
-def actualizar_tarjetas(balances, txs):
+def actualizar_tarjetas(balances, txs, cuentas_data=None):
     estados = tarjetas.estados_tarjetas(balances or {}, txs or [])
     if not estados:
         vacio = html.P(["Aún no hay tarjetas de crédito. Agrégalas en ",
@@ -2946,7 +2995,8 @@ def actualizar_tarjetas(balances, txs):
             for e in urgentes
         ], className="avisos")
 
-    return html.Div([cara_tarjeta(e) for e in estados], className="carrusel"), avisos_inicio
+    return (html.Div([cara_tarjeta(e, _cuenta_en(cuentas_data, e["nombre"]))
+                      for e in estados], className="carrusel"), avisos_inicio)
 
 
 # ── 17. Gestionar cuentas y tarjetas ─────────────────────────────────────────
@@ -2998,6 +3048,8 @@ def opciones_gestion(cuentas_data):
     Output("inp-tc-disponible", "value"),
     Output("inp-tc-corte", "value"),
     Output("inp-tc-limite-pago", "value"),
+    Output("inp-tc-banco", "value"),
+    Output("inp-tc-red", "value"),
     Input("inp-tc-sel", "value"),
     State("store-cuentas", "data"),
 )
@@ -3005,11 +3057,13 @@ def precargar_tarjeta(nombre, cuentas_data):
     """Al elegir la tarjeta, el formulario se rellena con lo que hay en la hoja."""
     c = _cuenta_en(cuentas_data, nombre)
     if not c:
-        return None, None, None, None
+        return None, None, None, None, None, None
     return (_num(c.get("Limite_Credito")) or None,
             _num(c.get("Disponible_Credito")) if _num(c.get("Limite_Credito")) else None,
             int(_num(c.get("Dia_Corte")) or 0) or None,
-            int(_num(c.get("Dia_Limite_Pago")) or 0) or None)
+            int(_num(c.get("Dia_Limite_Pago")) or 0) or None,
+            str(c.get("Banco") or "").strip() or None,
+            str(c.get("Red_Tarjeta") or "").strip() or None)
 
 
 @app.callback(
@@ -3026,10 +3080,12 @@ def precargar_tarjeta(nombre, cuentas_data):
     State("inp-tc-limite-pago", "value"),
     State("store-cuentas", "data"),
     State("intervalo-refresh", "n_intervals"),
+    State("inp-tc-banco", "value"),
+    State("inp-tc-red", "value"),
     prevent_initial_call=True,
 )
 def guardar_tarjeta(n_guardar, n_pagada, nombre, limite, disponible, corte,
-                    limite_pago, cuentas_data, n_intervals):
+                    limite_pago, cuentas_data, n_intervals, banco=None, red=None):
     disparo = (callback_context.triggered or [{}])[0].get("prop_id", "")
     if not nombre:
         return _aviso("Elige primero la tarjeta.", "warning") + (no_update,)
@@ -3058,6 +3114,12 @@ def guardar_tarjeta(n_guardar, n_pagada, nombre, limite, disponible, corte,
 
     actual = _cuenta_en(cuentas_data, nombre)
     cambios = {"Dia_Corte": corte_v or "", "Dia_Limite_Pago": pago_v or ""}
+    # El banco y la red solo pintan la tarjeta: se escriben si cambian.
+    aspecto = {"Banco": banco if bancos.banco_de(banco) else "",
+               "Red_Tarjeta": red if red in bancos.REDES else ""}
+    for col, valor in aspecto.items():
+        if valor != str(actual.get(col) or "").strip():
+            cambios[col] = valor
     # El disponible y su fecha solo se tocan si cambian: reescribir la fecha
     # sin cambiar la cifra haría que lo registrado entre medias dejara de
     # ajustar la deuda.

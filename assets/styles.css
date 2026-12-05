@@ -443,6 +443,14 @@ html[data-tema="coral"] {
     color-scheme: light;
 }
 
+/* Colores fijos que no dependen del tema: los de las redes de las tarjetas
+   (sus marcas son de esos colores en cualquier fondo). */
+html {
+    --jj-red-mc-1: #eb001b;
+    --jj-red-mc-2: #f79e1b;
+    --jj-logo-fondo: #ffffff;   /* los logos vienen pensados para fondo blanco */
+}
+
 /* ── 2. Puente con Bootstrap ──────────────────────────────────────────────── */
 /* html[data-tema] gana en especificidad a :root y a [data-bs-theme], así que
    los componentes de Bootstrap heredan el tema sin tocar uno por uno. */
@@ -1661,6 +1669,44 @@ html[data-tema] .btn-secondary {
 }
 
 .tc-chip { opacity: 0.85; }
+
+/* Banco y red: el logo junto al nombre, la red en la esquina. */
+.tc-titular {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.tc-logo {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    object-fit: contain;
+    background: var(--jj-logo-fondo);
+    padding: 2px;
+}
+
+.tc-red {
+    flex: none;
+    font-weight: 900;
+    letter-spacing: 0.02em;
+}
+
+.tc-red-visa { font-size: 1.15rem; font-style: italic; }
+.tc-red-amex { font-size: 0.8rem; padding: 1px 5px; border: 1.5px solid currentColor; border-radius: 4px; }
+
+.tc-red-mc { display: inline-flex; }
+
+.tc-red-mc > span {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+}
+
+.mc-a { background: var(--jj-red-mc-1); }
+.mc-b { background: var(--jj-red-mc-2); margin-left: -9px; opacity: 0.92; }
 
 .tc-etiqueta {
     font-size: 0.66rem;
