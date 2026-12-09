@@ -14,12 +14,30 @@ de que exista ningún entorno con dependencias instaladas.
 import json
 import logging
 import os
+import time
 
 logger = logging.getLogger(__name__)
 
 
 def _texto(nombre: str, defecto: str = "") -> str:
     return os.environ.get(nombre, defecto).strip()
+
+
+# ── Zona horaria ────────────────────────────────────────────────────────────
+
+# El servidor (Render) corre en UTC: a las 9 de la noche en Santo Domingo allí
+# ya es el día siguiente, y el formulario proponía la fecha de mañana. Se fija
+# para todo el proceso, así «hoy» es el de la pareja en toda la app: la fecha
+# del formulario, el ID de cada movimiento, la del disponible de la tarjeta…
+ZONA_HORARIA = _texto("ZONA_HORARIA", "America/Santo_Domingo")
+
+if hasattr(time, "tzset"):   # no existe en Windows
+    if os.path.exists(os.path.join("/usr/share/zoneinfo", ZONA_HORARIA)):
+        os.environ["TZ"] = ZONA_HORARIA
+        time.tzset()
+    else:
+        logger.warning(f"ZONA_HORARIA «{ZONA_HORARIA}» no existe; se sigue "
+                       "con la hora del servidor.")
 
 
 # ── Identidad ───────────────────────────────────────────────────────────────

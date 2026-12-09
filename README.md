@@ -146,6 +146,7 @@ python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 | `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
 | `CACHE_TTL_SEGUNDOS` | Segundos de caché de lecturas (por defecto 30; `0` la desactiva) |
 | `DIA_INICIO_CICLO` | Día en que arranca el ciclo financiero (por defecto 14; rango 1–28) |
+| `ZONA_HORARIA` | Zona horaria de la pareja (por defecto `America/Santo_Domingo`). Decide qué es «hoy»: el servidor va en UTC y sin esto, de noche, el formulario proponía la fecha de mañana |
 | `ANTHROPIC_API_KEY` | Motor principal de lectura de facturas ([consola](https://console.anthropic.com)) |
 | `GEMINI_API_KEY` | Motor de respaldo, con capa gratuita ([AI Studio](https://aistudio.google.com/apikey)) |
 | `MODELO_ANTHROPIC` / `MODELO_GEMINI` | Modelos a usar (por defecto `claude-opus-5` y `gemini-3.6-flash`) |
