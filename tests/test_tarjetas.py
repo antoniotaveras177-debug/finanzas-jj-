@@ -268,6 +268,21 @@ def test_el_mismo_dia_de_la_consulta_no_se_ajusta():
     assert b["tarjetas_ajustadas"] == 0
 
 
+@pytest.mark.parametrize("dia", [5, 25, 30])
+def test_la_fecha_con_formato_de_la_hoja_tambien_vale(dia):
+    """
+    La app escribe 2026-11-25, pero Sheets lo guarda como fecha y lo devuelve
+    con su formato regional: 25/11/2026. Comparado como texto con 2026-12-05,
+    «25/…» queda DESPUÉS de «2026-…» y ninguna compra posterior contaba.
+    """
+    b = balances_de([tarjeta_con_fecha(desde=f"{dia:02d}/11/2026"), BANCO],
+                    [compra_tc("2026-12-05", 4_000),
+                     compra_tc("2026-11-01", 9_999)])   # antes: ya incluida
+
+    assert b["deuda_tc"] == 35_500
+    assert b["tarjetas_ajustadas"] == 1
+
+
 def test_sin_fecha_no_se_ajusta_aunque_haya_movimientos():
     # Es el comportamiento de quien todavía no ha rellenado la columna nueva.
     b = balances_de([tarjeta_con_fecha(desde=""), BANCO],
