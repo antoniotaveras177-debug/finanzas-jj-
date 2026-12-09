@@ -120,12 +120,16 @@ COL_TC_FECHA = "Disponible_Actualizado"
 COLS_CUENTAS_FECHAS_TC = ["Dia_Corte", "Dia_Limite_Pago"]
 COL_TC_PAGO_CONFIRMADO = "Pago_Confirmado"
 
+# Cómo se ve la tarjeta: la clave del banco (ver bancos.py) y su red.
+COLS_CUENTAS_ASPECTO_TC = ["Banco", "Red_Tarjeta"]
+
 COLS_CUENTAS = (COLS_CUENTAS_BASE + COLS_CUENTAS_TC + [COL_TC_FECHA]
-                + COLS_CUENTAS_FECHAS_TC + [COL_TC_PAGO_CONFIRMADO])
+                + COLS_CUENTAS_FECHAS_TC + [COL_TC_PAGO_CONFIRMADO]
+                + COLS_CUENTAS_ASPECTO_TC)
 
 # Columnas de texto; el resto se leen como importe.
 COLS_CUENTAS_TEXTO = ("Nombre_Cuenta", "Tipo_Cuenta", COL_TC_FECHA,
-                      COL_TC_PAGO_CONFIRMADO)
+                      COL_TC_PAGO_CONFIRMADO, *COLS_CUENTAS_ASPECTO_TC)
 
 COLS_PRESUPUESTO = [
     "Mes_Anio", "Categoria", "Presupuesto_Asignado", "Porcentaje_Tope"
@@ -827,7 +831,7 @@ class GoogleSheetsDB:
                     "limite":  _parse_monto(row.get("Limite_Credito", 0)),
                     "disponible_tc": _parse_monto(row.get("Disponible_Credito", 0)),
                     # Desde cuándo vale el disponible, y qué se ha movido después.
-                    "desde": str(row.get(COL_TC_FECHA, "") or "").strip()[:10],
+                    "desde": _fecha_iso(row.get(COL_TC_FECHA, "")),
                     "movido_despues": 0.0,
                     # Calendario de la tarjeta (0 = sin configurar).
                     "dia_corte":  _parse_dia(row.get("Dia_Corte", 0)),
@@ -1406,6 +1410,24 @@ def _parse_dia(valor) -> int:
     """Día del mes (1–31) de una celda; 0 si está vacía o no tiene sentido."""
     dia = int(_parse_monto(valor))
     return dia if 1 <= dia <= 31 else 0
+
+
+def _fecha_iso(valor) -> str:
+    """
+    'AAAA-MM-DD' de una fecha de la hoja, o '' si no se entiende.
+
+    La app escribe 2026-12-05, pero Sheets lo guarda como fecha y lo devuelve
+    con su formato regional, día primero: 05/12/2026. Comparar eso como texto
+    con las fechas de los movimientos daba resultados al azar.
+    """
+    txt = str(valor or "").strip()
+    try:
+        if "/" in txt:
+            dia, mes, anio = (int(p) for p in txt.split()[0].split("/"))
+            return date(anio, mes, dia).isoformat()
+        return date.fromisoformat(txt[:10]).isoformat()
+    except ValueError:
+        return ""
 
 
 def _celda_cuenta(columna: str, valor):

@@ -21,6 +21,7 @@ finanzas_pareja/
 ├── temas.py                  # Registro de los temas de color (selector, gráficos)
 ├── conftest.py               # Utilidades de prueba (doble de BD, fechas)
 ├── marca.py                  # Lo que cambia de un cliente a otro
+├── bancos.py                 # Colores, logo y red de cada tarjeta según su banco
 ├── aprovisionar.py           # Alta automática de un cliente nuevo
 │
 ├── tests/                    # Pruebas automáticas (pytest)
@@ -145,6 +146,7 @@ python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 | `PORT` / `DEBUG` | Puerto del servidor y modo depuración |
 | `CACHE_TTL_SEGUNDOS` | Segundos de caché de lecturas (por defecto 30; `0` la desactiva) |
 | `DIA_INICIO_CICLO` | Día en que arranca el ciclo financiero (por defecto 14; rango 1–28) |
+| `ZONA_HORARIA` | Zona horaria de la pareja (por defecto `America/Santo_Domingo`). Decide qué es «hoy»: el servidor va en UTC y sin esto, de noche, el formulario proponía la fecha de mañana |
 | `ANTHROPIC_API_KEY` | Motor principal de lectura de facturas ([consola](https://console.anthropic.com)) |
 | `GEMINI_API_KEY` | Motor de respaldo, con capa gratuita ([AI Studio](https://aistudio.google.com/apikey)) |
 | `MODELO_ANTHROPIC` / `MODELO_GEMINI` | Modelos a usar (por defecto `claude-opus-5` y `gemini-3.6-flash`) |
@@ -162,6 +164,7 @@ python seguridad.py   # genera las credenciales de acceso (ver 🔒 Seguridad)
 | `TELEGRAM_WEBHOOK_SECRET` | Protege `/telegram/webhook`. Sin él, registrar gastos por Telegram queda deshabilitado |
 | `TELEGRAM_USUARIOS` | `123456:Jose,789012:Jeanny`: a nombre de quién se registra cada mensaje |
 | `TELEGRAM_CUENTA_DEFECTO` | *(opcional)* Cuenta que se usa si el mensaje no nombra ninguna |
+| `LOGO_DEV_TOKEN` | *(opcional)* Clave pública de [logo.dev](https://www.logo.dev) para poner el logo del banco en cada tarjeta. Sin ella salen las iniciales del banco |
 
 ### Mantener el servicio despierto
 
@@ -308,6 +311,30 @@ En **Cuentas → Gestionar cuentas**, sin abrir la hoja de cálculo:
 
 Las columnas nuevas (`Dia_Corte`, `Dia_Limite_Pago`, `Pago_Confirmado`) se
 añaden solas a la hoja al arrancar, como las demás.
+
+### Cada tarjeta con la cara de su banco
+
+En **Cuentas → Gestionar cuentas → Actualizar tarjeta** se elige el **banco**
+y la **red** (Visa, Mastercard, American Express) de cada tarjeta. La tarjeta
+dibujada pasa a llevar los colores de ese banco, su logo junto al nombre y la
+marca de la red en la esquina. Sin banco elegido, sigue con los colores del
+tema. Se guardan en las columnas `Banco` y `Red_Tarjeta` de
+`Cuentas_y_Tarjetas`, que se añaden solas al arrancar.
+
+Ningún banco publica el diseño de sus tarjetas (solo se lo dan a Visa y
+Mastercard para los monederos del móvil), así que no es una copia del
+plástico: son sus colores y su logo.
+
+- **Los colores** están en `bancos.py`, uno por banco. Son aproximados a los
+  de cada marca: si alguno no se parece, se cambia ahí. Para un banco que no
+  esté, se añade su línea con su web y sus dos tonos.
+- **El logo** sale de [logo.dev](https://www.logo.dev) a partir de la web del
+  banco. Crea una cuenta gratuita, copia la clave pública (`pk_…`) y ponla en
+  `LOGO_DEV_TOKEN`. La app lo descarga **una vez por banco** y lo sirve desde
+  su propia ruta (`/logo-banco/<banco>`), detrás del inicio de sesión: la
+  política de seguridad sigue sin dejar cargar imágenes de otros dominios. Sin
+  la clave, o si logo.dev falla, salen las iniciales del banco (y lo vuelve a
+  intentar pasada una hora).
 
 ### Avisos de las tarjetas por Telegram
 
@@ -897,7 +924,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**614 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**626 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -910,7 +937,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 614 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 626 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al
