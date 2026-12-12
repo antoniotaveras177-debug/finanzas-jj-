@@ -196,20 +196,6 @@ class DobleDB:
         self.presupuestos_guardados.append((mes, categoria, monto, tope))
         return not self.fallar_escrituras
 
-    def copiar_presupuesto(self, origen, destino):
-        if self.fallar_escrituras:
-            return -1
-        ya = {str(f.get("Categoria")) for f in self.presupuesto
-              if str(f.get("Mes_Anio")) == str(destino)}
-        nuevas = [dict(f, Mes_Anio=destino) for f in self.presupuesto
-                  if str(f.get("Mes_Anio")) == str(origen)
-                  and str(f.get("Categoria")) not in ya]
-        self.presupuesto += nuevas
-        self.presupuestos_guardados += [(destino, f["Categoria"],
-                                         f.get("Presupuesto_Asignado"),
-                                         f.get("Porcentaje_Tope")) for f in nuevas]
-        return len(nuevas)
-
     def registrar_validacion(self, fecha, responsable, estado, comentario=""):
         self.validaciones_guardadas.append((fecha, responsable, estado))
         return not self.fallar_escrituras

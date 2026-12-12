@@ -972,7 +972,7 @@ def rango_ciclo_es(ini: date) -> str:
 
 def crear_formulario_presupuesto() -> html.Section:
     actual, proximo = ciclo_de_presupuesto("actual"), ciclo_de_presupuesto("proximo")
-    return tarjeta("Ajustar presupuesto", [
+    return tarjeta("Ajustar presupuesto del ciclo", [
         dbc.Alert(id="alerta-presupuesto", is_open=False, dismissable=True, className="mb-3"),
         campo("¿Para qué ciclo?", segmentado("inp-pres-ciclo", [
             {"label": f"Este · {ciclo_es(actual)}", "value": "actual"},
@@ -989,15 +989,8 @@ def crear_formulario_presupuesto() -> html.Section:
                 id="inp-pres-porc", type="number", inputmode="decimal",
                 min=0, max=100, step=0.1, placeholder="Ej: 15"), "inp-pres-porc"), xs=6),
         ], className="g-2"),
-        dbc.Button([html.I(className="fas fa-floppy-disk me-2"), "Guardar presupuesto"],
+        dbc.Button([html.I(className="fas fa-floppy-disk me-2"), "Actualizar presupuesto"],
                    id="btn-guardar-presupuesto", color="primary", className="w-100"),
-        # Lo que ya hay puesto para el ciclo elegido (lo rellena
-        # `mostrar_presupuesto_ciclo`).
-        html.Div(id="resumen-pres-ciclo", className="mt-3"),
-        dbc.Button([html.I(className="fas fa-copy me-2"),
-                    "Copiar el presupuesto de este ciclo"],
-                   id="btn-copiar-presupuesto", color="primary", outline=True,
-                   n_clicks=0, className="w-100 mt-2", style={"display": "none"}),
     ], icono="fa-sliders", id_="config-presupuesto")
 
 
@@ -2848,97 +2841,9 @@ def guardar_presupuesto(n_clicks, cat, monto, porc, n_intervals, ciclo="actual")
         if ciclo == "proximo":
             aviso += " El ciclo actual no cambia."
         # Aquí sumamos 1 a n_intervals para forzar la recarga global de tablas y gráficos
-        return True, aviso, "success", (n_intervals or 0) + 1
+        return True, aviso, "success", n_intervals + 1
     
     return True, "Error al guardar el presupuesto en la base de datos.", "danger", no_update
-
-
-def _lineas_de(presup_data, etiqueta: str) -> list:
-    """Las líneas de presupuesto guardadas para un ciclo, del store."""
-    return [f for f in (presup_data or [])
-            if str(f.get("Mes_Anio", "")) == etiqueta and f.get("Categoria")]
-
-
-def _num_o_cero(valor) -> float:
-    try:
-        return float(valor or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-@app.callback(
-    Output("inp-pres-monto", "value"),
-    Output("inp-pres-porc", "value"),
-    Output("resumen-pres-ciclo", "children"),
-    Output("btn-copiar-presupuesto", "style"),
-    Input("inp-pres-ciclo", "value"),
-    Input("inp-pres-cat", "value"),
-    Input("store-presupuesto-crudo", "data"),
-)
-def mostrar_presupuesto_ciclo(ciclo, cat, presup_data):
-    """
-    Al elegir ciclo y categoría, el formulario enseña lo que ya hay puesto
-    (para corregirlo, no para teclearlo de memoria), y debajo, el presupuesto
-    entero de ese ciclo.
-    """
-    ini = ciclo_de_presupuesto(ciclo)
-    lineas = _lineas_de(presup_data, etiqueta_ciclo(ini))
-    linea = next((f for f in lineas if str(f.get("Categoria")) == str(cat)), None)
-    monto = _num_o_cero(linea.get("Presupuesto_Asignado")) if linea else None
-    tope = (_num_o_cero(linea.get("Porcentaje_Tope")) or None) if linea else None
-
-    # Copiar solo tiene sentido hacia el próximo, y solo si este tiene algo
-    # que el próximo aún no.
-    actuales = {str(f.get("Categoria")) for f in
-                _lineas_de(presup_data, etiqueta_ciclo(ciclo_de_presupuesto("actual")))}
-    por_copiar = actuales - {str(f.get("Categoria")) for f in lineas}
-    estilo_copiar = ({} if ciclo == "proximo" and por_copiar else {"display": "none"})
-
-    cabecera = html.Div([
-        html.Strong(f"Ciclo {ciclo_es(ini)}"),
-        html.Span(f" · {rango_ciclo_es(ini)}", className="tenue"),
-    ], className="mb-2")
-    if not lineas:
-        vacio = ("Aún no hay presupuesto para el próximo ciclo. Ponlo categoría "
-                 "por categoría o copia el de este." if ciclo == "proximo"
-                 else "Este ciclo aún no tiene presupuesto.")
-        return monto, tope, html.Div([cabecera, html.P(vacio, className="tenue mb-0")]), estilo_copiar
-
-    filas = [html.Tr([
-        html.Td(f.get("Categoria")),
-        html.Td(marca.moneda(_num_o_cero(f.get("Presupuesto_Asignado"))),
-                className="text-end fw-bold"),
-    ]) for f in sorted(lineas, key=lambda f: str(f.get("Categoria")))]
-    total = sum(_num_o_cero(f.get("Presupuesto_Asignado")) for f in lineas)
-    filas.append(html.Tr([html.Td("Total", className="fw-bold"),
-                          html.Td(marca.moneda(total), className="text-end fw-bold")]))
-    tabla = dbc.Table(html.Tbody(filas), size="sm", className="mb-0")
-    return monto, tope, html.Div([cabecera, tabla]), estilo_copiar
-
-
-@app.callback(
-    Output("alerta-presupuesto", "is_open", allow_duplicate=True),
-    Output("alerta-presupuesto", "children", allow_duplicate=True),
-    Output("alerta-presupuesto", "color", allow_duplicate=True),
-    Output("intervalo-refresh", "n_intervals", allow_duplicate=True),
-    Input("btn-copiar-presupuesto", "n_clicks"),
-    State("intervalo-refresh", "n_intervals"),
-    prevent_initial_call=True,
-)
-def copiar_presupuesto_al_proximo(n_clicks, n_intervals):
-    """Siembra el próximo ciclo con las líneas de este que aún no tiene."""
-    if not n_clicks:
-        return no_update, no_update, no_update, no_update
-    actual, proximo = ciclo_de_presupuesto("actual"), ciclo_de_presupuesto("proximo")
-    copiadas = db.copiar_presupuesto(etiqueta_ciclo(actual), etiqueta_ciclo(proximo))
-    if copiadas < 0:
-        return True, "Error al copiar el presupuesto. Inténtalo de nuevo.", "danger", no_update
-    if copiadas == 0:
-        return (True, f"El ciclo {ciclo_es(proximo)} ya tiene todas las categorías "
-                f"de este.", "info", no_update)
-    return (True, f"Copiadas {copiadas} categoría(s) al ciclo {ciclo_es(proximo)} "
-            f"({rango_ciclo_es(proximo)}). Las que ya habías puesto se quedan como "
-            f"estaban, y este ciclo no cambia.", "success", (n_intervals or 0) + 1)
 # ── 15. Cuentas: la cifra grande ──────────────────────────────────────────────
 
 def _rd(v) -> str:

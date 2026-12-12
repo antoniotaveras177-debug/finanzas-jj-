@@ -731,13 +731,6 @@ etiqueta de ese ciclo en `Presupuesto_Mensual`, así que **el ciclo actual no
 cambia**: el semáforo de ahora no lo ve, y empieza a contar el día en que
 arranca el ciclo nuevo.
 
-- Al elegir ciclo y categoría, el formulario se rellena con lo que ya está
-  puesto, y debajo aparece el presupuesto entero de ese ciclo con su total.
-- **«Copiar el presupuesto de este ciclo»** siembra el próximo con las
-  categorías de este que todavía no tiene. Lo que ya se haya puesto a mano
-  para el próximo no se pisa. Es una lectura y una escritura en la hoja, no
-  una por categoría.
-
 ### Presupuesto frente a los ingresos
 
 La tarjeta **Presupuesto vs Ingresos** dice qué parte de lo que entra en el
@@ -940,7 +933,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-**648 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
+**638 pruebas**, sin salir a la red: usan un doble de Google Sheets y motores
 de facturas simulados, así que no hacen falta credenciales ni gastan cuota.
 
 Entre ellas, 76 son de control de acceso (`tests/test_seguridad.py`) y están
@@ -953,7 +946,7 @@ Se ejecutan solas en cada push y cada pull request
 
 | Trabajo | Qué comprueba |
 |---------|---------------|
-| `pruebas` | `pyflakes` + las 648 pruebas en Python 3.11 |
+| `pruebas` | `pyflakes` + las 638 pruebas en Python 3.11 |
 | `robustez-de-fechas` | Las mismas pruebas moviendo `DIA_INICIO_CICLO` (1, 5, 13, 14, 15, 28) |
 
 El segundo trabajo existe por una razón concreta. Como el mes va del día 14 al

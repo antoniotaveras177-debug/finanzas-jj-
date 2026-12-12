@@ -1097,41 +1097,6 @@ class GoogleSheetsDB:
             logger.error(f"Error al hacer upsert en presupuesto: {e}")
             return False
 
-    def copiar_presupuesto(self, origen: str, destino: str) -> int:
-        """
-        Copia al ciclo `destino` (MM-yyyy) las líneas del ciclo `origen`, para
-        no tener que teclear categoría por categoría el presupuesto que viene.
-
-        Solo añade las categorías que `destino` aún no tiene: lo que ya se haya
-        puesto a mano para ese ciclo no se pisa. Una lectura y una escritura,
-        no una por categoría (la cuota de Google Sheets es por minuto).
-
-        Devuelve cuántas líneas copió (0 si no había nada que copiar), o -1 si
-        falló.
-        """
-        ws = self._get_worksheet("presupuesto")
-        if ws is None:
-            return -1
-        try:
-            registros = ws.get_all_records()
-            ya_puestas = {str(r.get("Categoria")) for r in registros
-                          if str(r.get("Mes_Anio")) == str(destino)}
-            nuevas = [[destino, str(r.get("Categoria")),
-                       _parse_monto(r.get("Presupuesto_Asignado")),
-                       _parse_monto(r.get("Porcentaje_Tope"))]
-                      for r in registros
-                      if str(r.get("Mes_Anio")) == str(origen)
-                      and str(r.get("Categoria")) not in ya_puestas]
-            if nuevas:
-                ws.append_rows(nuevas)
-                logger.info(f"Presupuesto copiado de {origen} a {destino}: "
-                            f"{len(nuevas)} línea(s).")
-                self.invalidar_cache()
-            return len(nuevas)
-        except Exception as e:
-            logger.error(f"Error al copiar el presupuesto de {origen} a {destino}: {e}")
-            return -1
-
     # ══════════════════════════════════════════════════════════════════════════
     #  CATEGORÍAS — CRUD
     # ══════════════════════════════════════════════════════════════════════════
