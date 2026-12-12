@@ -953,9 +953,31 @@ def crear_hoja_cuenta() -> dbc.Offcanvas:
 
 # ── Más: presupuesto y ajustes ───────────────────────────────────────────────────────
 
+def ciclo_de_presupuesto(cual) -> date:
+    """
+    Inicio del ciclo al que va el presupuesto: el que está en curso o, con
+    «proximo», el siguiente. Planear el que viene no toca el de ahora: cada
+    línea de la hoja va con la etiqueta de su ciclo.
+    """
+    ini = inicio_ciclo()
+    return desplazar_ciclos(ini, 1) if cual == "proximo" else ini
+
+
+def rango_ciclo_es(ini: date) -> str:
+    """'14 nov – 13 dic 2026': las fechas reales, que de memoria no son obvias."""
+    fin = fin_ciclo(ini)
+    desde = fecha_es(ini) if ini.year != fin.year else f"{ini.day} {MESES_ABREV[ini.month - 1]}"
+    return f"{desde} – {fecha_es(fin)}"
+
+
 def crear_formulario_presupuesto() -> html.Section:
+    actual, proximo = ciclo_de_presupuesto("actual"), ciclo_de_presupuesto("proximo")
     return tarjeta("Ajustar presupuesto del ciclo", [
         dbc.Alert(id="alerta-presupuesto", is_open=False, dismissable=True, className="mb-3"),
+        campo("¿Para qué ciclo?", segmentado("inp-pres-ciclo", [
+            {"label": f"Este · {ciclo_es(actual)}", "value": "actual"},
+            {"label": f"Próximo · {ciclo_es(proximo)}", "value": "proximo"},
+        ], "actual")),
         campo("Categoría", dbc.Select(
             id="inp-pres-cat",
             options=[{"label": c, "value": c} for c in categorias()["Egreso"]],
@@ -2799,20 +2821,27 @@ app.clientside_callback(
     State("inp-pres-monto", "value"),
     State("inp-pres-porc", "value"),
     State("intervalo-refresh", "n_intervals"), # NUEVO: Leer estado de intervalos
+    State("inp-pres-ciclo", "value"),
     prevent_initial_call=True
 )
-def guardar_presupuesto(n_clicks, cat, monto, porc, n_intervals):
+def guardar_presupuesto(n_clicks, cat, monto, porc, n_intervals, ciclo="actual"):
     if not cat or monto is None:
         return True, "Debes seleccionar una categoría e ingresar un monto.", "warning", no_update
     
     porc = float(porc) if porc else 0.0
-    mes_actual = etiqueta_ciclo()   # etiqueta del ciclo en curso, no del mes natural
+    # Etiqueta del ciclo elegido (el que corre o el siguiente), no del mes
+    # natural. La del otro ciclo no se toca.
+    ini = ciclo_de_presupuesto(ciclo)
     
-    exito = db.upsert_presupuesto(mes_actual, cat, float(monto), porc)
+    exito = db.upsert_presupuesto(etiqueta_ciclo(ini), cat, float(monto), porc)
     if exito:
+        cuando = ("el próximo ciclo" if ciclo == "proximo" else "este ciclo")
+        aviso = (f"Presupuesto de {cat} para {cuando} ({rango_ciclo_es(ini)}): "
+                 f"{marca.moneda(monto)} (Tope: {porc}%).")
+        if ciclo == "proximo":
+            aviso += " El ciclo actual no cambia."
         # Aquí sumamos 1 a n_intervals para forzar la recarga global de tablas y gráficos
-        return True, (f"Presupuesto de {cat} actualizado a "
-                      f"{marca.moneda(monto)} (Tope: {porc}%)."), "success", n_intervals + 1
+        return True, aviso, "success", n_intervals + 1
     
     return True, "Error al guardar el presupuesto en la base de datos.", "danger", no_update
 # ── 15. Cuentas: la cifra grande ──────────────────────────────────────────────
