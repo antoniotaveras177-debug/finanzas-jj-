@@ -250,7 +250,25 @@ def test_tocar_una_cuenta_enseña_lo_que_sale_y_lo_que_entra(app_mod):
     assert r["hoja-cuenta"]["title"] == "Visa"
     # La compra con la tarjeta (sale) y el pago que le llega (entra).
     assert sorted(ids_de(r["movs-cuenta"]["children"])) == ["T3", "T4"]
+    # Y el pago se pinta como entrada (la compra es un Egreso: no puede serlo).
+    assert "cifra-ingreso" in json.dumps(r["movs-cuenta"]["children"])
 
+
+
+def test_en_la_hoja_de_la_tarjeta_el_pago_entra_y_no_suma_como_gasto(app_mod):
+    # Para la tarjeta, el pago que le llega baja la deuda: es una entrada,
+    # no otra compra. Antes salía en rojo y se sumaba a lo gastado del día.
+    tipos = app_mod.mapa_tipos_cuenta(CUENTAS)
+    pago = TXS[3]
+    assert app_mod.clase_movimiento(pago, tipos, cuenta="Visa") == "ingreso"
+    assert app_mod.totales_movimientos([pago], tipos, cuenta="Visa") == (1500, 0)
+
+
+def test_en_la_hoja_del_banco_el_pago_de_la_tarjeta_sigue_saliendo(app_mod):
+    tipos = app_mod.mapa_tipos_cuenta(CUENTAS)
+    assert app_mod.clase_movimiento(TXS[3], tipos, cuenta="Banco") == "gasto"
+    # Y en la lista general, igual que antes: cuenta como gasto del ciclo.
+    assert app_mod.clase_movimiento(TXS[3], tipos) == "gasto"
 
 # ── Pestañas ─────────────────────────────────────────────────────────────────
 

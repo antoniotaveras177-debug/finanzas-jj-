@@ -1833,25 +1833,32 @@ COLS_MOVIMIENTO = ["ID_Tx", "Fecha", "Responsable", "Tipo", "Categoria",
                    "Subcategoria", "Cuenta_Origen", "Detalle", "Monto"]
 
 
-def clase_movimiento(tx: dict, tipos: dict) -> str:
+def clase_movimiento(tx: dict, tipos: dict, cuenta: str = None) -> str:
     """'ingreso', 'gasto' o 'transferencia', según cuenta en el ciclo.
 
     Un pago de tarjeta o de préstamo es una transferencia, pero sale del
     ciclo igual que un gasto: el presupuesto, el pastel y los KPIs ya lo
     cuentan así, y la lista no puede sumar otra cosa.
+
+    Con `cuenta` se mira desde esa cuenta (su hoja de movimientos): lo que le
+    llega por transferencia es una entrada. En una tarjeta, el pago baja la
+    deuda; pintarlo como gasto lo hacía pasar por otra compra.
     """
     if tx.get("Tipo") == "Ingreso":
+        return "ingreso"
+    if (cuenta and tx.get("Tipo") == "Transferencia"
+            and str(tx.get("Subcategoria") or "").strip() == cuenta):
         return "ingreso"
     if tx.get("Tipo") == "Egreso" or (tipos and es_pago_de_deuda(tx, tipos)):
         return "gasto"
     return "transferencia"
 
 
-def totales_movimientos(filas: list, tipos: dict) -> tuple:
+def totales_movimientos(filas: list, tipos: dict, cuenta: str = None) -> tuple:
     """(ingresos, gastos) de una lista de transacciones."""
     ingresos = gastos = 0.0
     for tx in filas:
-        clase = clase_movimiento(tx, tipos)
+        clase = clase_movimiento(tx, tipos, cuenta)
         if clase == "ingreso":
             ingresos += tx["Monto"]
         elif clase == "gasto":
@@ -1863,9 +1870,9 @@ def _cifra(valor, clase) -> html.Span:
     return html.Span(_rd(valor), className=f"cifra cifra-{clase}")
 
 
-def fila_movimiento(tx: dict, tipos: dict, lista: str) -> html.Button:
+def fila_movimiento(tx: dict, tipos: dict, lista: str, cuenta: str = None) -> html.Button:
     """Un movimiento: categoría, detalle y cuenta, y el monto a la derecha."""
-    clase = clase_movimiento(tx, tipos)
+    clase = clase_movimiento(tx, tipos, cuenta)
     cuenta = str(tx.get("Cuenta_Origen") or "")
     if tx.get("Tipo") == "Transferencia" and tx.get("Subcategoria"):
         cuenta = f"{cuenta} → {tx['Subcategoria']}"
@@ -1885,7 +1892,8 @@ def fila_movimiento(tx: dict, tipos: dict, lista: str) -> html.Button:
         type="button", n_clicks=0, className="mov", title="Toca para editar")
 
 
-def lista_por_dia(df: pd.DataFrame, tipos: dict, lista: str, vacio: str):
+def lista_por_dia(df: pd.DataFrame, tipos: dict, lista: str, vacio: str,
+                  cuenta: str = None):
     """Los movimientos agrupados por día, del más reciente al más antiguo."""
     if df.empty:
         return html.P(vacio, className="tenue vacio")
@@ -1894,7 +1902,7 @@ def lista_por_dia(df: pd.DataFrame, tipos: dict, lista: str, vacio: str):
     grupos = []
     for fecha, grupo in df.groupby("Fecha", sort=False):
         filas = grupo.to_dict("records")
-        ingresos, gastos = totales_movimientos(filas, tipos)
+        ingresos, gastos = totales_movimientos(filas, tipos, cuenta)
         try:
             d = date.fromisoformat(fecha)
             dia, semana = str(d.day), DIAS_SEMANA[d.weekday()]
@@ -1910,7 +1918,7 @@ def lista_por_dia(df: pd.DataFrame, tipos: dict, lista: str, vacio: str):
                            _cifra(gastos, "gasto") if gastos else None],
                           className="dia-totales"),
             ], className="dia-cabecera"),
-            html.Div([fila_movimiento(tx, tipos, lista) for tx in filas],
+            html.Div([fila_movimiento(tx, tipos, lista, cuenta) for tx in filas],
                      className="dia-filas"),
         ], className="dia", id=f"dia-{lista}-{fecha}"))
     return grupos
@@ -2799,7 +2807,7 @@ def ver_cuenta(_clics, txs, cuentas_data, balances):
         html.Small(f"{len(suyos)} movimiento(s)", className="tenue"),
     ], className="hoja-cuenta-cabecera")
     lista = lista_por_dia(suyos, mapa_tipos_cuenta(cuentas_data), "cuenta",
-                          "Esta cuenta aún no tiene movimientos.")
+                          "Esta cuenta aún no tiene movimientos.", cuenta=nombre)
     return True, nombre, [cabecera, html.Div(lista)]
 
 
